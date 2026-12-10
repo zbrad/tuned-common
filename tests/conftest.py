@@ -1,6 +1,7 @@
-"""Pytest configuration: make tools/ importable for the audit tests."""
+"""Pytest configuration: make tools/ and the python/ package importable for the tests."""
 
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
