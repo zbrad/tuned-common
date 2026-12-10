@@ -31,7 +31,7 @@ from packaging.version import Version
 
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from tuned_common.device_spec import DeviceSpec
-from tuned_common.release_label import ReleaseLabel
+from tuned_common.date_label import DateLabel
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ class WheelVersionAudit:
         if not local:
             return NO_LOCAL
         dated = DATED_RE.match(local)
-        if dated and ReleaseLabel.valid_date(dated.group(1)):
+        if dated and DateLabel.valid_date(dated.group(1)):
             return DATED
         if CONFORMING_RE.match(local):
             return CONFORMING

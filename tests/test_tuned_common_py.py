@@ -6,7 +6,9 @@ from typing import Callable
 import pytest
 
 from tuned_common.build_jobs import BuildJobs
+from tuned_common.build_target import BuildTarget
 from tuned_common.build_tree import BuildTree
+from tuned_common.date_label import DateLabel
 from tuned_common.device_spec import DeviceSpec
 from tuned_common.env_file import EnvFile
 from tuned_common.git_repo import GitRepo
@@ -115,22 +117,32 @@ def test_toolkit_select_rejects_other_cuda_home() -> None:
     ],
 )
 def test_release_label_date_label_forms(text: str, expected: str) -> None:
-    assert ReleaseLabel.date_label(text) == expected
+    label = ReleaseLabel.date_label(text)
+    assert ("" if label is None else str(label)) == expected
 
 
 def test_release_label_next_seq_fills_lowest_gap() -> None:
-    assert ReleaseLabel.next_seq("20261210", ["20261210", "20261210.2"]) == 1
+    taken = [DateLabel("20261210"), DateLabel("20261210", 2), DateLabel("20261209", 1)]
+    assert ReleaseLabel.next_seq("20261210", taken) == 1
 
 
 def test_release_label_native_tag_with_version() -> None:
-    tag = ReleaseLabel.native_tag("rtx50-win", "cu134", "20261210.1", "1.1.1")
+    target = BuildTarget("rtx50-win", "cu134")
+    tag = ReleaseLabel.native_tag(target, DateLabel("20261210", 1), "1.1.1")
     assert tag == "v1.1.1-20261210.1-rtx50-win-cu134"
 
 
-@pytest.mark.parametrize("label", ["20261210.0", "20261210.01", "2026121", "20261310"])
-def test_release_label_native_tag_rejects_bad_label(label: str) -> None:
+def test_release_label_native_tag_bare_day_is_seq_zero() -> None:
+    tag = ReleaseLabel.native_tag(BuildTarget("gb10", "cu135"), DateLabel("20261210"))
+    assert tag == "v0.20261210.0-gb10-cu135"
+
+
+@pytest.mark.parametrize("version", ["0", "1.2.3.4.5", "1.02"])
+def test_release_label_native_tag_rejects_bad_version(version: str) -> None:
     with pytest.raises(ValueError):
-        ReleaseLabel.native_tag("rtx50-win", "cu134", label, "1.1.1")
+        ReleaseLabel.native_tag(
+            BuildTarget("gb10", "cu135"), DateLabel("20261210"), version
+        )
 
 
 def test_release_label_allocate_with_override(
@@ -138,7 +150,7 @@ def test_release_label_allocate_with_override(
 ) -> None:
     repo = git_commit_at("2026-12-09T23:30:00-08:00")
     monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "2")
-    assert ReleaseLabel.allocate(GitRepo(repo)) == "20261210.2"
+    assert ReleaseLabel.allocate(GitRepo(repo)) == DateLabel("20261210", 2)
 
 
 def test_release_label_allocate_without_remote_raises(
@@ -152,19 +164,24 @@ def test_release_label_allocate_without_remote_raises(
 
 def test_release_label_taken_labels_ignores_unlabelled() -> None:
     names = ["v1.1.1-20261210.1-gb10-cu134", "v0.20261209.0-rtx50-cu134", "main-x"]
-    assert ReleaseLabel.taken_labels(names) == {"20261210.1", "20261209"}
+    expected = {DateLabel("20261210", 1), DateLabel("20261209")}
+    assert ReleaseLabel.taken_labels(names) == expected
 
 
 def test_build_tree_claim_refuses_other_variant(tmp_path: Path) -> None:
-    tree = BuildTree(tmp_path, "cu134")
-    tree.claim("rtx50-win")
+    BuildTree(tmp_path, BuildTarget("rtx50-win", "cu134")).claim()
     with pytest.raises(ValueError):
-        tree.claim("rtx50")
+        BuildTree(tmp_path, BuildTarget("rtx50", "cu134")).claim()
+
+
+def test_build_tree_rejects_long_cuda_tag(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        BuildTree(tmp_path, BuildTarget("gb10", "cu13456"))
 
 
 def test_build_tree_out_dir_build_is_cmake(tmp_path: Path) -> None:
     assert (
-        BuildTree(tmp_path, "cu134").out_dir("build")
+        BuildTree(tmp_path, BuildTarget("gb10", "cu134")).out_dir("build")
         == tmp_path / "tuned/build/cu134/cmake"
     )
 

@@ -14,6 +14,8 @@ from typing import Callable, Optional
 
 import pytest
 
+from tuned_common.build_target import BuildTarget
+from tuned_common.date_label import DateLabel
 from tuned_common.release_label import ReleaseLabel
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -115,7 +117,7 @@ TAGS = [
 @pytest.mark.parametrize("day", DATES)
 def test_parity_valid_date(tmp_path: Path, day: str) -> None:
     assert BashSide.call(tmp_path, "gpu_tuned_valid_date", [day]) == _py(
-        lambda: ReleaseLabel.valid_date(day)
+        lambda: DateLabel.valid_date(day)
     )
 
 
@@ -124,7 +126,7 @@ def test_parity_valid_date(tmp_path: Path, day: str) -> None:
 )
 def test_parity_valid_variant(tmp_path: Path, variant: str) -> None:
     assert BashSide.call(tmp_path, "gpu_tuned_valid_variant", [variant]) == _py(
-        lambda: ReleaseLabel.valid_variant(variant)
+        lambda: BuildTarget.valid_variant(variant)
     )
 
 
@@ -141,7 +143,9 @@ def test_parity_native_tag(
 ) -> None:
     args = [variant, cuda, label] + ([version] if version else [])
     assert BashSide.call(tmp_path, "gpu_tuned_native_tag", args) == _py(
-        lambda: ReleaseLabel.native_tag(variant, cuda, label, version or None)
+        lambda: ReleaseLabel.native_tag(
+            BuildTarget(variant, cuda), DateLabel.parse(label), version or None
+        )
     )
 
 
@@ -157,5 +161,5 @@ def test_parity_native_tag(
 )
 def test_parity_next_seq(tmp_path: Path, day: str, taken: list[str]) -> None:
     assert BashSide.call(tmp_path, "gpu_tuned_next_seq", [day, *taken]) == _py(
-        lambda: ReleaseLabel.next_seq(day, taken)
+        lambda: ReleaseLabel.next_seq(day, map(DateLabel.parse, taken))
     )

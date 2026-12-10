@@ -7,8 +7,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from tuned_common.build_target import BuildTarget
 from tuned_common.env_file import EnvFile
-from tuned_common.release_label import ReleaseLabel
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ class DeviceSpec:
             ValueError: malformed variant, missing file or key, or a file that names
                 another variant.
         """
-        if not ReleaseLabel.valid_variant(variant):
+        if not BuildTarget.valid_variant(variant):
             raise ValueError(f"variant {variant!r} is malformed (e.g. gb10, rtx50-win)")
         path = data_dir / "devices" / f"{variant}.conf"
         if not path.is_file():
