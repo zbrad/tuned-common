@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 from conftest import GitFixture
+from tuned_common.commit_info import CommitInfo
 from tuned_common.git_repo import GitRepo
 
 
@@ -53,3 +54,23 @@ def test_git_repo_output_puts_options_after_command(
 ) -> None:
     repo = git_commit_at("2026-12-10T06:30:00-08:00")
     assert GitRepo(repo).output("log", "HEAD", max_count=1, format="%s") == "x"
+
+
+def test_git_repo_log_record_reads_named_fields(
+    git_commit_at: Callable[[str], Path],
+) -> None:
+    repo = git_commit_at("2026-12-10T06:30:00-08:00")
+    commit = GitRepo(repo).log_record("HEAD", CommitInfo, date="short")
+    assert commit is not None
+    assert (len(commit.sha), commit.committer_date, commit.subject) == (
+        40,
+        "2026-12-10",
+        "x",
+    )
+
+
+def test_git_repo_log_record_none_for_unknown_rev(
+    git_commit_at: Callable[[str], Path],
+) -> None:
+    repo = git_commit_at("2026-12-10T06:30:00-08:00")
+    assert GitRepo(repo).log_record("no-such-rev", CommitInfo) is None

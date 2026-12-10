@@ -5,4 +5,8 @@ cannot build: its host gate refuses them on purpose. Ported so far: device and t
 definitions, the host gate, release labels and native tags, the per-toolkit build tree and
 the default job count. tuned-common.sh stays the Linux implementation until each piece is
 ported and checked against it (tests/test_py_parity.py runs both through WSL).
+
+Shared building blocks: GitRepo runs every git call (keyword options, and log_record
+reads a commit into a dataclass of named GitFields, such as CommitInfo); DateLabel and
+BuildTarget are the validated values the label, tag and build-tree code passes around.
 """

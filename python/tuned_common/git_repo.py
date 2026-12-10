@@ -10,12 +10,17 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 from subprocess import run
-from typing import Optional, TypeAlias
+from typing import Optional, TypeAlias, TypeVar
+
+from tuned_common.commit_info import CommitInfo
+from tuned_common.git_fields import GitFields
 
 logger = logging.getLogger(__name__)
 
 # A keyword option's value: True -> --name, False -> left out, else --name=<value>.
 GitOption: TypeAlias = str | int | bool
+
+T = TypeVar("T")
 
 
 class GitRepo:
@@ -75,16 +80,40 @@ class GitRepo:
             return None
         return result.stdout.strip()
 
+    def log_record(
+        self,
+        rev: str,
+        record_type: type[T],
+        env: Optional[Mapping[str, str]] = None,
+        **options: GitOption,
+    ) -> Optional[T]:
+        """One commit read into <record_type>, a dataclass of GitFields.field()s.
+
+        Args:
+            rev: the commit to read (HEAD, a sha, a tag).
+            record_type: names the fields wanted, e.g. CommitInfo.
+            env: extra environment variables for this call only.
+            **options: further git log options (date="short", ...).
+
+        Returns:
+            The record, or None when git fails (an unknown rev, not a repository).
+        """
+        text = self.output(
+            "log",
+            rev,
+            env=env,
+            max_count=1,
+            format=GitFields.format_of(record_type),
+            **options,
+        )
+        return None if text is None else GitFields.parse(record_type, text)
+
     def head_date(self) -> Optional[str]:
         """The UTC committer date of HEAD as YYYYMMDD (not the wall clock), or None."""
-        return self.output(
-            "log",
-            "HEAD",
-            max_count=1,
-            format="%cd",
-            date="format-local:%Y%m%d",
-            env={"TZ": "UTC"},
+        commit = self.log_record(
+            "HEAD", CommitInfo, env={"TZ": "UTC"}, date="format-local:%Y%m%d"
         )
+        return None if commit is None else commit.committer_date
 
     def tag_names(self, remote: str = "origin") -> Optional[set[str]]:
         """Every tag name in <remote> and locally, or None when the remote cannot be read.
