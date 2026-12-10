@@ -9,7 +9,7 @@ import logging
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from subprocess import run
+from subprocess import CompletedProcess, run
 from typing import Optional, TypeAlias, TypeVar
 
 from tuned_common.commit_info import CommitInfo
@@ -79,6 +79,16 @@ class GitRepo:
             )
             return None
         return result.stdout.strip()
+
+    def raw(self, *args: str) -> CompletedProcess[bytes]:
+        """Run git <args> and return the finished process, stdout and stderr as bytes.
+
+        For callers that need git's exit code (git merge-file counts conflicts in it)
+        or byte-exact output (file content, which text mode would re-encode).
+        """
+        return run(
+            ["git", "-C", str(self.path), *args], capture_output=True, check=False
+        )
 
     def log_record(
         self,

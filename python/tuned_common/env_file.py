@@ -30,8 +30,20 @@ class EnvFile:
             ValueError: a line is not a comment, blank, or a plain assignment (no
                 expansion, command substitution, escapes or arrays).
         """
+        return EnvFile.parse(path.read_text(encoding="utf-8"), str(path))
+
+    @staticmethod
+    def parse(text: str, origin: str) -> dict[str, str]:
+        """Return the assignments in <text>, read as EnvFile.read reads a file.
+
+        Args:
+            text: the file's content.
+            origin: what to name in an error (a path, or <commit>:<path>).
+
+        Raises:
+            ValueError: as EnvFile.read.
+        """
         values: dict[str, str] = {}
-        text = path.read_text(encoding="utf-8")
         for number, raw in enumerate(text.splitlines(), start=1):
             line = raw.strip()
             if not line or line.startswith("#"):
@@ -39,9 +51,9 @@ class EnvFile:
             match = _LINE_RE.match(line)
             if match is None:
                 raise ValueError(
-                    f'{path}:{number}: not a plain KEY="value" assignment: {raw!r}'
+                    f'{origin}:{number}: not a plain KEY="value" assignment: {raw!r}'
                 )
             quoted, bare = match.group(2), match.group(3)
             values[match.group(1)] = quoted if quoted is not None else bare
-        logger.debug("read %d keys from %s", len(values), path)
+        logger.debug("read %d keys from %s", len(values), origin)
         return values
