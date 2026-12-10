@@ -17,7 +17,6 @@ when ``--files`` was used and a wheel is neither ``dated`` nor ``conforming``
 """
 
 import argparse
-import datetime
 import logging
 import re
 import subprocess
@@ -29,6 +28,10 @@ from urllib.parse import unquote
 
 from packaging.utils import InvalidWheelFilename, parse_wheel_filename
 from packaging.version import Version
+
+import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
+from tuned_common.device_spec import DeviceSpec
+from tuned_common.release_label import ReleaseLabel
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +53,14 @@ DATED_RE = re.compile(
 CONFORMING_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
 LEGACY_V_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}v[0-9]+$")
 PLATFORM_ONLY_RE = re.compile(r"^cu[0-9]+$")
-TUNED_VARIANT_RE = re.compile(r"(^|\.)(gb10|rtx40|rtx50)(\.|$)")
+# Every shipped variant (devices/*.conf), spelled as a local label does: rtx50-win is
+# rtx50.win, since a local version has no hyphens.
+TUNED_VARIANTS = DeviceSpec.variants(Path(__file__).resolve().parent.parent)
+TUNED_VARIANT_RE = re.compile(
+    r"(^|\.)("
+    + "|".join(re.escape(v).replace("\\-", "\\.") for v in TUNED_VARIANTS)
+    + r")(\.|$)"
+)
 
 # Classes a wheel may have and still pass the ``--files`` release gate.
 ACCEPTED = (DATED, CONFORMING)
@@ -106,7 +116,7 @@ class WheelVersionAudit:
         if not local:
             return NO_LOCAL
         dated = DATED_RE.match(local)
-        if dated and WheelVersionAudit._is_calendar_date(dated.group(1)):
+        if dated and ReleaseLabel.valid_date(dated.group(1)):
             return DATED
         if CONFORMING_RE.match(local):
             return CONFORMING
@@ -117,15 +127,6 @@ class WheelVersionAudit:
         if TUNED_VARIANT_RE.search(local):
             return PRE_MARKER
         return OTHER
-
-    @staticmethod
-    def _is_calendar_date(label: str) -> bool:
-        """Return whether an 8-digit label is a real calendar day."""
-        try:
-            datetime.datetime.strptime(label, "%Y%m%d")
-        except ValueError:
-            return False
-        return True
 
     @classmethod
     def parse_wheel(

@@ -174,3 +174,14 @@ def test_build_tree_out_dir_build_is_cmake(tmp_path: Path) -> None:
 )
 def test_build_jobs_default_largest_prime(nproc: int, jobs: int) -> None:
     assert BuildJobs.default(nproc) == jobs
+
+
+def test_device_spec_variants_lists_device_files() -> None:
+    assert DeviceSpec.variants(DATA) == [
+        "gb10",
+        "n1x-win",
+        "rtx40",
+        "rtx40-win",
+        "rtx50",
+        "rtx50-win",
+    ]

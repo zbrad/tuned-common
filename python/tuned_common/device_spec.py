@@ -36,6 +36,11 @@ class DeviceSpec:
         """The bare arch CMake takes (120a -> 120); llama.cpp adds the suffix itself."""
         return "".join(c for c in self.cuda_arch if c.isdigit())
 
+    @staticmethod
+    def variants(data_dir: Path) -> list[str]:
+        """Every variant with a device file in <data_dir>/devices, sorted."""
+        return sorted(p.stem for p in (data_dir / "devices").glob("*.conf"))
+
     @classmethod
     def load(cls, data_dir: Path, variant: str) -> "DeviceSpec":
         """Read <data_dir>/devices/<variant>.conf.
@@ -48,7 +53,7 @@ class DeviceSpec:
             raise ValueError(f"variant {variant!r} is malformed (e.g. gb10, rtx50-win)")
         path = data_dir / "devices" / f"{variant}.conf"
         if not path.is_file():
-            known = sorted(p.stem for p in (data_dir / "devices").glob("*.conf"))
+            known = cls.variants(data_dir)
             raise ValueError(f"no device file {path}; defined: {' '.join(known)}")
         values = EnvFile.read(path)
         missing = [k for k in _KEYS if not values.get(k)]

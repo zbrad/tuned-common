@@ -46,6 +46,10 @@ def _audit(*rows: tuple[str, str, str]) -> WheelVersionAudit:
         ("g44a0a3c96.gb10.cu134.tuning.v539", LEGACY_V),
         ("gb10.cu133", PRE_MARKER),
         ("git283e075.gb10.cu133", PRE_MARKER),
+        # Every shipped variant (devices/*.conf) is recognised, not a fixed list.
+        ("n1x.win.cu134", PRE_MARKER),
+        ("rtx40.win.cu134.20261310", PRE_MARKER),
+        ("rtx40win.cu134", OTHER),
         ("cu133", PLATFORM_ONLY),
         ("", NO_LOCAL),
         ("vendor.build7", OTHER),
