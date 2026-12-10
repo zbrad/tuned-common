@@ -255,7 +255,7 @@ gpu_tuned_load_toolkit() {
         for f in "${data_dir}"/toolkits/*.env; do
             [[ -f "${f}" ]] || continue
             id="$(basename "${f}" .env)"
-            [[ "${id}" == "${variant}-"* ]] && continue   # per-variant override file
+            [[ "${id}" == *-cu* ]] && continue   # a per-variant override file (any variant's), not a toolkit
             v="$(sed -n 's/^TOOLKIT_CUDA_VER="\(.*\)"$/\1/p' "${f}" | head -1)"
             ids+=("${id}")
             listing+=" ${id}(${v:-?})"
@@ -292,7 +292,7 @@ gpu_tuned_load_toolkit() {
     if [[ ! -f "${base}" ]]; then
         local f avail=""
         for f in "${data_dir}"/toolkits/*.env; do
-            [[ -f "${f}" ]] && avail+=" $(basename "${f}" .env)"
+            [[ -f "${f}" && "$(basename "${f}" .env)" != *-cu* ]] && avail+=" $(basename "${f}" .env)"
         done
         echo "ERROR: gpu_tuned_load_toolkit: no toolkit file ${base}" >&2
         echo "       available toolkits:${avail:- (none)}" >&2

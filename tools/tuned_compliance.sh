@@ -168,7 +168,10 @@ chk_A5() {
 chk_A6() {
     compgen -G "${T}/common-data/toolkits/*.env" >/dev/null || { unk "no vendored toolkits (see A2)"; return; }
     local f bad=""
-    for f in "${T}"/common-data/toolkits/*.env; do grep -qE '^TOOLKIT_NCCL_VERSION=' "${f}" || bad="${bad} ${f##*/}"; done
+    for f in "${T}"/common-data/toolkits/*.env; do
+        [[ "${f##*/}" == *-cu* ]] && continue   # a <variant>-<id>.env override, not a toolkit (it sets only what differs)
+        grep -qE '^TOOLKIT_NCCL_VERSION=' "${f}" || bad="${bad} ${f##*/}"
+    done
     [[ -z "${bad}" ]] && pass "every vendored toolkit defines TOOLKIT_NCCL_VERSION" || fail "missing TOOLKIT_NCCL_VERSION:${bad}"
 }
 chk_A7() {

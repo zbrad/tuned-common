@@ -66,7 +66,8 @@ class ToolkitSpec:
         defined = sorted(
             p.stem
             for p in (data_dir / "toolkits").glob("*.env")
-            if not p.stem.startswith(f"{variant}-")
+            if "-cu"
+            not in p.stem  # <variant>-<id>.env files are overrides, any variant's
         )
         if not tag:
             raise ValueError(

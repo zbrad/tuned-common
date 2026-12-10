@@ -67,6 +67,12 @@ def test_toolkit_select_requires_a_name() -> None:
         ToolkitSpec.select(DATA, "rtx50", env={})
 
 
+def test_toolkit_select_unnamed_error_lists_no_override_files() -> None:
+    with pytest.raises(ValueError) as e:
+        ToolkitSpec.select(DATA, "gb10", env={})
+    assert "rtx50-win-cu134" not in str(e.value), "an override file is not a toolkit"
+
+
 def test_toolkit_select_by_version() -> None:
     assert ToolkitSpec.select(DATA, "rtx50", env={"CUDA_VER": "13.4"}).tag == "cu134"
 
@@ -132,8 +138,8 @@ def test_release_label_allocate_with_override(
 ) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     env = {
-        "GIT_COMMITTER_DATE": "2026-12-10T06:30:00-08:00",
-        "GIT_AUTHOR_DATE": "2026-12-10T06:30:00-08:00",
+        "GIT_COMMITTER_DATE": "2026-12-09T23:30:00-08:00",
+        "GIT_AUTHOR_DATE": "2026-12-09T23:30:00-08:00",
     }
     subprocess.run(
         [
