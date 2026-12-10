@@ -2,7 +2,8 @@
 
 Port of tuned-common.sh: gpu_tuned_valid_variant, gpu_tuned_valid_date,
 gpu_tuned_date_label, gpu_tuned_label_seq, gpu_tuned_next_seq, gpu_tuned_native_tag,
-gpu_tuned_head_date, gpu_tuned_taken_date_labels and gpu_tuned_allocate_date_label.
+gpu_tuned_taken_date_labels (as taken_labels) and gpu_tuned_allocate_date_label;
+gpu_tuned_head_date and the tag listing are GitRepo's.
 The bash comments there are the specification; tests/test_py_parity.py compares the two.
 """
 
@@ -10,9 +11,9 @@ import logging
 import os
 import re
 from datetime import date
-from pathlib import Path
-from subprocess import run
 from typing import Iterable, Optional
+
+from tuned_common.git_repo import GitRepo
 
 logger = logging.getLogger(__name__)
 
@@ -125,79 +126,25 @@ class ReleaseLabel:
         return f"v{version}-{day}.{seq}-{variant}-{cuda_tag}"
 
     @classmethod
-    def head_date(cls, repo: Path) -> str:
-        """The UTC committer date of HEAD as YYYYMMDD (not the wall clock).
-
-        Raises:
-            ValueError: no readable HEAD date.
-        """
-        env = dict(os.environ, TZ="UTC")
-        result = run(
-            [
-                "git",
-                "-C",
-                str(repo),
-                "log",
-                "-1",
-                "--format=%cd",
-                "--date=format-local:%Y%m%d",
-                "HEAD",
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        day = result.stdout.strip()
-        if result.returncode != 0 or not cls.valid_date(day):
-            raise ValueError(
-                f"cannot read a valid HEAD commit date in {repo} (got {day!r})"
-            )
-        return day
-
-    @classmethod
-    def taken_date_labels(cls, repo: Path, remote: str = "origin") -> set[str]:
-        """Every date label carried by a tag in <remote> or locally.
-
-        Raises:
-            ValueError: the remote cannot be read (a silent fallback to local tags
-                could hand out a published sequence).
-        """
-        remote_tags = run(
-            ["git", "-C", str(repo), "ls-remote", "--tags", remote],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if remote_tags.returncode != 0:
-            raise ValueError(
-                f"cannot read tags from remote {remote!r} in {repo}; check the network, "
-                f"or choose the sequence with GPU_TUNED_LABEL_SEQ=<n>"
-            )
-        local_tags = run(
-            ["git", "-C", str(repo), "tag", "--list"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        names = {
-            line.split()[1].removeprefix("refs/tags/").removesuffix("^{}")
-            for line in remote_tags.stdout.splitlines()
-            if len(line.split()) == 2
-        }
-        names.update(local_tags.stdout.split())
+    def taken_labels(cls, names: Iterable[str]) -> set[str]:
+        """The date labels carried by tag names (names without one are ignored)."""
         return {label for label in map(cls.date_label, names) if label}
 
     @classmethod
-    def allocate(cls, repo: Path, remote: str = "origin") -> str:
+    def allocate(cls, repo: GitRepo, remote: str = "origin") -> str:
         """The label for a build of HEAD: its UTC date plus the lowest unused sequence.
 
         GPU_TUNED_LABEL_SEQ=<n> skips the remote lookup (offline or never-published builds).
 
         Raises:
-            ValueError: bad override, unreadable HEAD date or remote.
+            ValueError: bad override, unreadable HEAD date or remote (a silent fallback
+                to local tags could hand out a published sequence).
         """
-        day = cls.head_date(repo)
+        day = repo.head_date() or ""
+        if not cls.valid_date(day):
+            raise ValueError(
+                f"cannot read a valid HEAD commit date in {repo.path} (got {day!r})"
+            )
         override = os.environ.get("GPU_TUNED_LABEL_SEQ", "")
         if override:
             if _SEQ_RE.match(override) is None:
@@ -206,7 +153,13 @@ class ReleaseLabel:
                 )
             seq = int(override)
         else:
-            seq = cls.next_seq(day, cls.taken_date_labels(repo, remote))
+            names = repo.tag_names(remote)
+            if names is None:
+                raise ValueError(
+                    f"cannot read tags from remote {remote!r} in {repo.path}; check the "
+                    f"network, or choose the sequence with GPU_TUNED_LABEL_SEQ=<n>"
+                )
+            seq = cls.next_seq(day, cls.taken_labels(names))
         label = day if seq == 0 else f"{day}.{seq}"
         logger.info("allocated release label %s", label)
         return label

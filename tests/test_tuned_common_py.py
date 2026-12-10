@@ -1,8 +1,7 @@
 """Unit tests for the python/tuned_common package (the cross-platform port)."""
 
-import os
-import subprocess
 from pathlib import Path
+from typing import Callable
 
 import pytest
 
@@ -10,6 +9,7 @@ from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_tree import BuildTree
 from tuned_common.device_spec import DeviceSpec
 from tuned_common.env_file import EnvFile
+from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
@@ -134,33 +134,25 @@ def test_release_label_native_tag_rejects_bad_label(label: str) -> None:
 
 
 def test_release_label_allocate_with_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    env = {
-        "GIT_COMMITTER_DATE": "2026-12-09T23:30:00-08:00",
-        "GIT_AUTHOR_DATE": "2026-12-09T23:30:00-08:00",
-    }
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(tmp_path),
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@e",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "x",
-        ],
-        check=True,
-        env={**os.environ, **env},
-    )
+    repo = git_commit_at("2026-12-09T23:30:00-08:00")
     monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "2")
-    assert ReleaseLabel.allocate(tmp_path) == "20261210.2"
+    assert ReleaseLabel.allocate(GitRepo(repo)) == "20261210.2"
+
+
+def test_release_label_allocate_without_remote_raises(
+    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = git_commit_at("2026-12-10T06:30:00-08:00")
+    monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
+    with pytest.raises(ValueError):
+        ReleaseLabel.allocate(GitRepo(repo))
+
+
+def test_release_label_taken_labels_ignores_unlabelled() -> None:
+    names = ["v1.1.1-20261210.1-gb10-cu134", "v0.20261209.0-rtx50-cu134", "main-x"]
+    assert ReleaseLabel.taken_labels(names) == {"20261210.1", "20261209"}
 
 
 def test_build_tree_claim_refuses_other_variant(tmp_path: Path) -> None:
