@@ -7,11 +7,15 @@ growing its own subprocess wrapper.
 
 import logging
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from subprocess import run
-from typing import Optional
+from typing import Optional, TypeAlias
 
 logger = logging.getLogger(__name__)
+
+# A keyword option's value: True -> --name, False -> left out, else --name=<value>.
+GitOption: TypeAlias = str | int | bool
 
 
 class GitRepo:
@@ -21,16 +25,41 @@ class GitRepo:
         """Remember the repository path; nothing is run until a query is made."""
         self.path = Path(path)
 
-    def output(self, *args: str, env: Optional[dict[str, str]] = None) -> Optional[str]:
-        """Run git with <args>; its stripped stdout, or None when git fails.
+    @staticmethod
+    def options_to_args(options: Mapping[str, GitOption]) -> list[str]:
+        """Long options from keyword arguments, in the order given.
+
+        format="%cd" -> --format=%cd, list=True -> --list, a False value is left out,
+        and underscores become hyphens (max_count=1 -> --max-count=1).
+        """
+        args = []
+        for name, value in options.items():
+            flag = "--" + name.replace("_", "-")
+            if value is True:
+                args.append(flag)
+            elif value is not False:
+                args.append(f"{flag}={value}")
+        return args
+
+    def output(
+        self,
+        command: str,
+        *args: str,
+        env: Optional[Mapping[str, str]] = None,
+        **options: GitOption,
+    ) -> Optional[str]:
+        """Run git <command> <options> <args>; its stripped stdout, or None on failure.
 
         Args:
-            *args: the git arguments after -C <path>.
+            command: the git subcommand (log, tag, ls-remote, ...).
+            *args: positional arguments after the options (revisions, remotes, paths).
             env: extra environment variables for this call only.
+            **options: long options, as options_to_args spells them.
         """
+        argv = [command, *self.options_to_args(options), *args]
         full_env = dict(os.environ, **env) if env else None
         result = run(
-            ["git", "-C", str(self.path), *args],
+            ["git", "-C", str(self.path), *argv],
             capture_output=True,
             text=True,
             env=full_env,
@@ -39,7 +68,7 @@ class GitRepo:
         if result.returncode != 0:
             logger.debug(
                 "git %s failed (%d): %s",
-                " ".join(args),
+                " ".join(argv),
                 result.returncode,
                 result.stderr,
             )
@@ -50,10 +79,10 @@ class GitRepo:
         """The UTC committer date of HEAD as YYYYMMDD (not the wall clock), or None."""
         return self.output(
             "log",
-            "-1",
-            "--format=%cd",
-            "--date=format-local:%Y%m%d",
             "HEAD",
+            max_count=1,
+            format="%cd",
+            date="format-local:%Y%m%d",
             env={"TZ": "UTC"},
         )
 
@@ -63,10 +92,10 @@ class GitRepo:
         Peeled entries (<tag>^{}) are folded into their tag. None rather than local tags
         only, so a caller never mistakes an unreachable remote for one without tags.
         """
-        remote_out = self.output("ls-remote", "--tags", remote)
+        remote_out = self.output("ls-remote", remote, tags=True)
         if remote_out is None:
             return None
-        local_out = self.output("tag", "--list")
+        local_out = self.output("tag", list=True)
         if local_out is None:
             return None
         names = {
