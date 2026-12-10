@@ -1,7 +1,7 @@
 """Git queries for one repository, shared by the tuned_common modules and tools.
 
 Every git call in the package goes through GitRepo, so the tools ported from bash
-(upstream-sync, sync-common, tuned_compliance) reuse one runner instead of each
+(vendor, tuned_compliance, and upstream-sync when it is ported) reuse one runner instead of each
 growing its own subprocess wrapper.
 """
 

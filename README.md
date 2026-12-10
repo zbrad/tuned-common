@@ -11,25 +11,21 @@ release and version, as numbered, checkable requirements; a repo's compliance is
 ## Usage
 
 Vendor a pinned copy into your repo (don't fetch at build time — keeps
-builds reproducible/offline-capable). Two files land together, both
-tracked in git:
+builds reproducible/offline-capable). `tools/vendor.py`, run from a
+tuned-common checkout, writes these, all tracked in git:
 
 - `tuned/common.sh` (or a repo-root `tuned-common.sh` for repos with no
   `tuned/` dir, e.g. ComfyUI/vllm) — the library itself.
-- `tuned/sync-common.sh` (same rule for placement) — copy of this repo's
-  own `sync-common.sh`, used to check/refresh the sibling `common.sh`
-  later. Vendored too rather than fetched fresh each time, so checking is
-  itself offline-capable/reproducible.
+- `tuned/vendor.json` — the tuned-common commit synced (the merge base for
+  the next sync) and what the last sync did to each file.
+- `tuned/common-data/` and `tuned/common-py/`, only if the repo has created
+  that directory (see below).
 
-First-time setup:
+First-time setup, from a tuned-common checkout (Linux or Windows):
 
 ```bash
-curl -fsSL -o tuned/common.sh \
-  https://raw.githubusercontent.com/zbrad/tuned-common/<commit-or-tag>/tuned-common.sh
-curl -fsSL -o tuned/sync-common.sh \
-  https://raw.githubusercontent.com/zbrad/tuned-common/<commit-or-tag>/sync-common.sh
-chmod +x tuned/sync-common.sh
-echo "<commit-sha>" > tuned/common.sh.sha
+mkdir -p <repo>/tuned                        # and tuned/common-data, tuned/common-py to opt in
+python3 tools/vendor.py --repo <repo> sync   # then commit what it wrote
 ```
 
 Then source `common.sh` from your own `tuned/env.sh`, after setting your
@@ -59,14 +55,20 @@ fast-forward only), and a gated `merge` (dry run unless `--apply`; never runs `g
 ## Keeping a vendored copy in sync
 
 ```bash
-tuned/sync-common.sh check        # exit 1 + a message if stale, no changes made
-tuned/sync-common.sh sync         # fetch main's current HEAD, update common.sh + the .sha marker if changed
-tuned/sync-common.sh sync <ref>   # pin to a specific commit/tag instead of main
+python3 tools/vendor.py --repo <repo> check        # exit 1 if not origin/main's, no changes made
+python3 tools/vendor.py --repo <repo> sync         # merge up to origin/main, after git fetch
+python3 tools/vendor.py --repo <repo> sync <ref>   # a specific commit instead (it must be on origin)
 ```
 
-`sync` refuses to apply an update that fails a `bash -n` syntax check,
-leaving the existing vendored copy untouched. It always prints a diff
-before overwriting.
+A sync is a three-way merge with the recorded commit as the base, so local edits are kept or
+merged, never silently overwritten; a conflict is refused and upstream's copy saved beside the
+file. Before a file is installed, Python must compile and a `.conf`/`.env` must read as plain
+`KEY="value"` lines; a merged shell file is refused, since checking it would need bash. Any
+refusal leaves the recorded commit where it was. Full rules: the docstring of `tools/vendor.py`.
+
+`vendor.py` replaced `sync-common.sh` on 2026-12-09. A consumer still carrying
+`tuned/sync-common.sh` and `tuned/common.sh.sha` moves over with one `vendor.py sync`: it reads
+`common.sh.sha` as the merge base and then removes those files and `common.sh.sync-report`.
 
 ## Functions
 
@@ -115,9 +117,11 @@ Each repo adds its own settings in `tuned/repo.env`, loaded last by `gpu_tuned_l
 It is tracked (a release must be reproducible) and may only add repo-specific keys: any attempt
 to change the hardware, toolkit or `CUDA_*` values the shared files set is a loud, all-at-once error.
 
-A consumer vendors these by creating `tuned/common-data/` and running `tuned/sync-common.sh sync`;
-without that directory the sync only touches `common.sh`. The sync overwrites files from
-upstream, reports local files upstream lacks, and never deletes anything.
+A consumer vendors these by creating `tuned/common-data/` and running `tools/vendor.py sync`;
+without that directory the sync only touches `common.sh`. Likewise `tuned/common-py/` receives
+the `python/tuned_common` package, for the Python build tools. The sync merges each file, keeps
+local files upstream lacks, and removes a file upstream dropped only when the local copy is
+unedited.
 
 `gpu_tuned_verify_toolkit_libs` pins a test run, not a deployed machine: the runtime libs are
 deliberately not bundled, so a target resolves them by its own loader configuration. On a host
