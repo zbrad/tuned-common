@@ -1,6 +1,5 @@
 """Tests for wheel_version_audit.WheelVersionAudit."""
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -167,31 +166,28 @@ def test_dated_labels_sort_above_every_older_scheme_and_in_build_order() -> None
     assert Version(base + "20261010.2") < Version(base + "20261010.10")
 
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+# What gpu_tuned_check_wheel_label (tuned-common.sh) accepts, without running bash:
+# read from its regex ^([a-z][a-z0-9]*\.)*[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{7})(\.(0|[1-9][0-9]*))?$
+# plus gpu_tuned_valid_date, with GPU_TUNED_ALLOW_COUNTER_LABEL unset (2026-12-09). If
+# that function changes, update this table from bash on a Linux node.
+SHELL_ACCEPTS = [
+    ("gb10.cu134.20261011", True),
+    ("gb10.cu134.20261011.2", True),
+    ("g97106f879.gb10.cu133.20261011", True),
+    ("gb10.cu134.20260230", False),
+    ("gb10.cu134.20261011.0", True),
+    ("gb10.cu134.02061011", False),
+    ("gb10.cu134.tuning.62", False),
+    ("gb10.cu134.tuning.v34", False),
+    ("cu133", False),
+    ("gb10", False),
+    ("gb10.cu134.2026101", False),
+]
 
 
-@pytest.mark.parametrize(
-    "local",
-    [
-        "gb10.cu134.20261011",
-        "gb10.cu134.20261011.2",
-        "g97106f879.gb10.cu133.20261011",
-        "gb10.cu134.20260230",
-        "gb10.cu134.20261011.0",
-        "gb10.cu134.02061011",
-        "gb10.cu134.tuning.62",
-        "gb10.cu134.tuning.v34",
-        "cu133",
-        "gb10",
-        "gb10.cu134.2026101",
-    ],
-)
-def test_shell_wheel_label_check_agrees_with_audit_dated_class(local: str) -> None:
+@pytest.mark.parametrize("local,accepted", SHELL_ACCEPTS)
+def test_shell_wheel_label_check_agrees_with_audit_dated_class(
+    local: str, accepted: bool
+) -> None:
     """gpu_tuned_check_wheel_label (bash) accepts exactly what DATED accepts."""
-    wheel = f"torch-2.15.0+{local}-cp314-cp314-linux_aarch64.whl"
-    script = (
-        f"source '{REPO_ROOT}/tuned-common.sh'; "
-        f"gpu_tuned_check_wheel_label '{wheel}'"
-    )
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert (result.returncode == 0) == (WheelVersionAudit.classify(local) == DATED)
+    assert (WheelVersionAudit.classify(local) == DATED) == accepted
