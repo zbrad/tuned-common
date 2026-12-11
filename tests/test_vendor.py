@@ -297,3 +297,88 @@ def test_check_after_upstream_moves_returns_1(repos: _Repos) -> None:
 
 def test_main_repo_without_tuned_or_shell_is_usage_error(tmp_path: Path) -> None:
     assert Vendor.main(["--repo", str(tmp_path), "check"]) == 64
+
+
+def test_sync_writes_report_matching_record(repos: _Repos) -> None:
+    assert repos.sync() == 0
+    report = repos.vendored("vendor.md").read_text()
+    assert report == Vendor.render_report(repos.record())
+    assert repos.record()["commit"] in report
+    assert "| added | `tuned/common.sh` |" in report
+    assert b"\r" not in repos.vendored("vendor.md").read_bytes()
+
+
+def test_sync_idle_rerun_leaves_report_byte_identical(repos: _Repos) -> None:
+    repos.sync()
+    repos.sync()
+    first = repos.vendored("vendor.md").read_bytes()
+    assert repos.sync() == 0
+    assert repos.vendored("vendor.md").read_bytes() == first
+    assert "None." in first.decode()
+    assert "4 file(s) unchanged." in first.decode()
+
+
+def test_render_report_lists_only_changed_files_and_escapes_pipes() -> None:
+    record = {
+        "source": "zbrad/tuned-common",
+        "tool": "tools/vendor.py",
+        "commit": None,
+        "last_run": {
+            "target": "b" * 40,
+            "base": None,
+            "result": "refused",
+            "message": "1 file(s) refused",
+            "files": [
+                {
+                    "dest": "tuned/a",
+                    "source": "a",
+                    "outcome": "unchanged",
+                    "sha256": None,
+                    "note": "",
+                },
+                {
+                    "dest": "tuned/b",
+                    "source": "b",
+                    "outcome": "REFUSED",
+                    "sha256": None,
+                    "note": "x | y",
+                },
+            ],
+        },
+    }
+    report = Vendor.render_report(record)
+    assert "- Synced commit: none" in report
+    assert "- Message: 1 file(s) refused" in report
+    assert "| REFUSED | `tuned/b` | x \\| y |" in report
+    assert "`tuned/a`" not in report
+    assert "1 file(s) unchanged." in report
+
+
+def test_render_rewrites_report_from_record(repos: _Repos) -> None:
+    repos.sync()
+    report = repos.vendored("vendor.md")
+    expected = report.read_bytes()
+    report.unlink()
+    assert Vendor(repos.app, repos.tc).render() == 0
+    assert report.read_bytes() == expected
+
+
+def test_render_without_record_returns_1(repos: _Repos) -> None:
+    assert Vendor(repos.app, repos.tc).render() == 1
+    assert not repos.vendored("vendor.md").exists()
+
+
+def test_check_hand_edited_report_returns_1(repos: _Repos) -> None:
+    repos.sync()
+    report = repos.vendored("vendor.md")
+    report.write_text(report.read_text() + "edited\n")
+    assert Vendor(repos.app, repos.tc).check() == 1
+
+
+def test_check_missing_report_returns_1_until_rendered(repos: _Repos) -> None:
+    repos.sync()
+    repos.vendored("vendor.md").unlink()
+    vendor = Vendor(repos.app, repos.tc)
+    assert vendor.check() == 1
+    assert Vendor.main(["--repo", str(repos.app), "render"]) == 0
+    assert vendor.check() == 0

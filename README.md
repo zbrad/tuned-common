@@ -18,6 +18,8 @@ tuned-common checkout, writes these, all tracked in git:
   `tuned/` dir, e.g. ComfyUI/vllm) — the library itself.
 - `tuned/vendor.json` — the tuned-common commit synced (the merge base for
   the next sync) and what the last sync did to each file.
+- `tuned/vendor.md` — the same record for people (the files the last sync
+  changed), generated from `vendor.json`; never edit it by hand.
 - `tuned/common-data/` and `tuned/common-py/`, only if the repo has created
   that directory (see below).
 
@@ -55,9 +57,10 @@ fast-forward only), and a gated `merge` (dry run unless `--apply`; never runs `g
 ## Keeping a vendored copy in sync
 
 ```bash
-python3 tools/vendor.py --repo <repo> check        # exit 1 if not origin/main's, no changes made
+python3 tools/vendor.py --repo <repo> check        # exit 1 if not origin/main's or vendor.md is stale, no changes made
 python3 tools/vendor.py --repo <repo> sync         # merge up to origin/main, after git fetch
 python3 tools/vendor.py --repo <repo> sync <ref>   # a specific commit instead (it must be on origin)
+python3 tools/vendor.py --repo <repo> render       # rewrite vendor.md from vendor.json, no sync
 ```
 
 A sync is a three-way merge with the recorded commit as the base, so local edits are kept or
