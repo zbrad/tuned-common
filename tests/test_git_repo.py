@@ -42,13 +42,6 @@ def test_git_repo_tag_names_none_without_remote(
     assert GitRepo(repo).tag_names("origin") is None
 
 
-def test_git_repo_options_to_args_spells_long_options() -> None:
-    args = GitRepo.options_to_args(
-        {"max_count": 1, "format": "%cd", "tags": True, "no_walk": False}
-    )
-    assert args == ["--max-count=1", "--format=%cd", "--tags"]
-
-
 def test_git_repo_output_puts_options_after_command(
     git_commit_at: Callable[[str], Path],
 ) -> None:

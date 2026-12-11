@@ -1,0 +1,80 @@
+"""GitHub CLI (gh) calls, shared by the tools ported from bash.
+
+Every gh call in the package goes through GhCli, as every git call goes through
+GitRepo: wheel_version_audit, tuned_compliance (E2), and migrate-fork-to-current and
+upstream-sync when they are ported. Tests subclass it and override _run, so no test
+needs gh or the network.
+"""
+
+import json
+import logging
+from collections.abc import Mapping
+from subprocess import CompletedProcess, run
+from typing import Optional
+
+from tuned_common.cli_options import CliOption, CliOptions
+
+logger = logging.getLogger(__name__)
+
+JsonPayload = Mapping[str, object]
+
+
+class GhCli:
+    """Runs gh with the caller's own login; a failed call is None, not raised."""
+
+    def output(self, *args: str, **options: CliOption) -> Optional[str]:
+        """Run gh <args> <options>; its stripped stdout, or None on failure.
+
+        Args:
+            *args: the command and its positional arguments ("release", "list").
+            **options: long options, as CliOptions.to_args spells them
+                (repo="zbrad/vllm" -> --repo=zbrad/vllm, paginate=True -> --paginate).
+        """
+        return self._checked([*args, *CliOptions.to_args(options)])
+
+    def api(
+        self,
+        path: str,
+        method: Optional[str] = None,
+        payload: Optional[JsonPayload] = None,
+        **options: CliOption,
+    ) -> Optional[str]:
+        """gh api <path>; its stripped stdout, or None on failure.
+
+        Args:
+            path: the REST path (repos/zbrad/vllm).
+            method: the HTTP method, when not GET (PATCH, PUT).
+            payload: a JSON request body, sent on stdin (--input -).
+            **options: further options (jq=".default_branch", paginate=True).
+        """
+        argv = ["api", path]
+        if method is not None:
+            argv += ["--method", method]
+        argv += CliOptions.to_args(options)
+        if payload is None:
+            return self._checked(argv)
+        return self._checked([*argv, "--input", "-"], json.dumps(payload))
+
+    def lines(self, *args: str, **options: CliOption) -> list[str]:
+        """output() split into lines; empty when the call fails or prints nothing."""
+        text = self.output(*args, **options)
+        return text.splitlines() if text else []
+
+    def _checked(self, argv: list[str], stdin: Optional[str] = None) -> Optional[str]:
+        """Run gh <argv>; stdout stripped, or None (logged) when gh exits non-zero."""
+        result = self._run(argv, stdin)
+        if result.returncode != 0:
+            logger.debug(
+                "gh %s failed (%d): %s",
+                " ".join(argv[:3]),
+                result.returncode,
+                result.stderr[:200],
+            )
+            return None
+        return result.stdout.strip()
+
+    def _run(self, argv: list[str], stdin: Optional[str]) -> CompletedProcess[str]:
+        """The one place gh is started; tests override it."""
+        return run(
+            ["gh", *argv], input=stdin, capture_output=True, text=True, check=False
+        )

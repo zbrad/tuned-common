@@ -19,7 +19,6 @@ when ``--files`` was used and a wheel is neither ``dated`` nor ``conforming``
 import argparse
 import logging
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +31,7 @@ from packaging.version import Version
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from tuned_common.device_spec import DeviceSpec
 from tuned_common.date_label import DateLabel
+from tuned_common.gh_cli import GhCli
 
 logger = logging.getLogger(__name__)
 
@@ -165,33 +165,29 @@ class WheelVersionAudit:
                 records.append(record)
         return cls(records)
 
-    @staticmethod
-    def _gh(args: list[str]) -> list[str]:
-        """Run the gh CLI and return stdout lines; empty on any failure."""
-        result = subprocess.run(
-            ["gh", *args], capture_output=True, text=True, check=False
-        )
-        if result.returncode != 0:
-            logger.warning("gh %s failed: %s", " ".join(args[:2]), result.stderr[:120])
-            return []
-        return result.stdout.splitlines()
-
     @classmethod
-    def from_github(cls, owners: list[str]) -> "WheelVersionAudit":
+    def from_github(
+        cls, owners: list[str], gh: Optional[GhCli] = None
+    ) -> "WheelVersionAudit":
         """Query every repo of the given owners for wheel release assets."""
+        gh = gh or GhCli()
         records: list[WheelRecord] = []
         jq_assets = (
             ".[] | .tag_name as $t | .published_at as $d | .assets[] "
             '| select(.name|endswith(".whl")) | [$t, $d, .name] | @tsv'
         )
         for owner in owners:
-            repo_args = ["repo", "list", owner, "--limit", "200"]
-            for name in cls._gh([*repo_args, "--json", "name", "--jq", ".[].name"]):
+            names = gh.output(
+                "repo", "list", owner, limit=200, json="name", jq=".[].name"
+            )
+            if names is None:
+                logger.warning("gh repo list %s failed", owner)
+            for name in (names or "").splitlines():
                 repo = f"{owner}/{name}"
-                rows = cls._gh(
-                    ["api", f"repos/{repo}/releases", "--paginate", "--jq", jq_assets]
-                )
-                for row in rows:
+                rows = gh.api(f"repos/{repo}/releases", paginate=True, jq=jq_assets)
+                if rows is None:
+                    logger.warning("gh api repos/%s/releases failed", repo)
+                for row in (rows or "").splitlines():
                     fields = row.split("\t")
                     if len(fields) == 3:
                         record = cls.parse_wheel(repo, *fields)

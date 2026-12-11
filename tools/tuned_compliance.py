@@ -34,6 +34,7 @@ from typing import Callable, Optional
 
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from agent_rule_paths import AgentRulePaths
+from tuned_common.gh_cli import GhCli
 from tuned_common.git_repo import GitRepo
 from tuned_common.github_remote import GitHubRemote
 from tuned_common.release_label import ReleaseLabel
@@ -571,27 +572,12 @@ class TunedCompliance:
         if remote is None:
             return "UNKNOWN", f"origin is not a github.com repo: {url or '(none)'}"
         slug = remote.slug
-        listing = subprocess.run(
-            [
-                "gh",
-                "release",
-                "list",
-                "--repo",
-                slug,
-                "--limit",
-                "200",
-                "--json",
-                "tagName",
-                "-q",
-                ".[].tagName",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+        listing = GhCli().output(
+            "release", "list", repo=slug, limit=200, json="tagName", jq=".[].tagName"
         )
-        if listing.returncode != 0:
+        if listing is None:
             return "UNKNOWN", f"gh release list failed for {slug}"
-        tags = listing.stdout.split()
+        tags = listing.split()
         if not tags:
             return "UNKNOWN", f"no releases on {slug}"
         bad = " ".join(t for t in tags if not self.release_tag_ok(t))
