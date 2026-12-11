@@ -35,6 +35,7 @@ from typing import Callable, Optional
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from agent_rule_paths import AgentRulePaths
 from tuned_common.git_repo import GitRepo
+from tuned_common.github_remote import GitHubRemote
 from tuned_common.release_label import ReleaseLabel
 
 TOOL_DIR = Path(__file__).resolve().parent
@@ -566,9 +567,10 @@ class TunedCompliance:
         if not self.online:
             return "UNKNOWN", "needs gh (rerun with --online)"
         url = self.git.output("remote", "get-url", "origin") or ""
-        slug = re.sub(
-            r"\.git$", "", re.sub(r"^(git@github\.com:|https://github\.com/)", "", url)
-        )
+        remote = GitHubRemote.parse(url)
+        if remote is None:
+            return "UNKNOWN", f"origin is not a github.com repo: {url or '(none)'}"
+        slug = remote.slug
         listing = subprocess.run(
             [
                 "gh",
