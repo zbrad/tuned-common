@@ -48,6 +48,6 @@ So 2.32.3 is the only release built for 13.4 as of this survey; every earlier re
 
 ## Reproduce
 
-    tools/nccl_pip_cuda_survey.sh <python-with-pip> <scratch-dir> 2.32.3 2.31.2 2.30.7 2.30.4 2.30.3 2.29.7 2.29.3 2.29.2 2.28.9 2.28.7 2.28.3 2.27.7
+    python3 tools/nccl_pip_cuda_survey.py <python-with-pip> <scratch-dir> 2.32.3 2.31.2 2.30.7 2.30.4 2.30.3 2.29.7 2.29.3 2.29.2 2.28.9 2.28.7 2.28.3 2.27.7
 
 Version list from `pip index versions nvidia-nccl-cu13`; apt row from `dpkg -l | grep nccl`. Results depend on the platform tag (aarch64 here); an x86_64 host may show different build strings.
