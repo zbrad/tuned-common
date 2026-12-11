@@ -35,8 +35,11 @@ class StubGh(GhCli):
         self.open_prs = open_prs
         self.default = "main"
         self.protection: dict[str, dict[str, object]] = {}
+        self.fail = ""  # a call whose argv holds this string exits 1
 
     def _run(self, argv: list[str], stdin: Optional[str]) -> CompletedProcess[str]:
+        if self.fail and self.fail in argv:
+            return CompletedProcess(argv, 1, "", "HTTP 403")
         return CompletedProcess(argv, 0, self.answer(argv, stdin) + "\n", "")
 
     def answer(self, argv: list[str], stdin: Optional[str]) -> str:
@@ -269,3 +272,39 @@ def test_migrate_unknown_option_is_usage_error(
 ) -> None:
     assert MigrateForkToCurrent.main(["--bogus"]) == 1
     assert "unknown option '--bogus'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failing", ["PATCH", "PUT"])
+def test_migrate_apply_refused_when_github_write_fails(
+    make_fork: Callable[..., Fork], failing: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fork = make_fork("f")
+    fork.gh.fail = failing
+    assert fork.migrate("--apply") == 2
+    out, err = capsys.readouterr()
+    assert f"gh api {failing} " in err and "== done" not in out
+
+
+def test_migrate_refused_when_github_unreadable(
+    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fork = make_fork("g")
+    fork.gh.fail = "--jq=.default_branch"
+    assert fork.migrate("--apply") == 2
+    assert "cannot read zbrad/g from GitHub" in capsys.readouterr().err
+    assert fork.heads() == ["main"]
+
+
+def test_migrate_retire_old_refused_when_fetch_fails(
+    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fork = make_fork("h")
+    assert fork.migrate("--apply") == 0
+    # origin now answers ls-remote from a stale list but cannot be fetched from
+    fork.git("remote", "set-url", "origin", str(fork.path.parent / "gone.git"))
+    tool = MigrateForkToCurrent(fork.path, "main", True, fork.gh)
+    tool.slug = "zbrad/h"
+    tool.remote_heads = {"main", "current", "upstream_mirror"}
+    with pytest.raises(Exception, match="cannot fetch origin/main"):
+        tool.retire_old()
+    assert "main" in fork.heads()

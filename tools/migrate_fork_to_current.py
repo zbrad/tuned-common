@@ -184,8 +184,11 @@ class MigrateForkToCurrent:
         if fetched is None:
             raise _Refused(f"cannot fetch upstream/{self.db}")
         repo_path = f"repos/{self.slug}"
-        self.gh_default = self.gh.api(repo_path, jq=".default_branch") or ""
-        visibility = self.gh.api(repo_path, jq=".visibility") or ""
+        gh_default = self.gh.api(repo_path, jq=".default_branch")
+        visibility = self.gh.api(repo_path, jq=".visibility")
+        if not gh_default or not visibility:
+            raise _Refused(f"cannot read {self.slug} from GitHub (default branch)")
+        self.gh_default = gh_default
         actions = (
             self.gh.api(f"{repo_path}/actions/permissions", jq=".enabled") or "unknown"
         )
@@ -288,33 +291,43 @@ class MigrateForkToCurrent:
             )
         repo_path = f"repos/{self.slug}"
         if self.gh_default != CURRENT:
-            now = self.gh.api(
-                repo_path,
-                method="PATCH",
-                payload={"default_branch": CURRENT},
-                jq=".default_branch",
+            now = self.github_write(
+                repo_path, "PATCH", {"default_branch": CURRENT}, ".default_branch"
             )
             self.note(f"default branch -> {now}")
-        url = self.gh.api(
-            f"{repo_path}/branches/{CURRENT}/protection",
-            method="PUT",
-            payload=PROTECT_CURRENT,
-            jq=".url",
+        url = self.github_write(
+            f"{repo_path}/branches/{CURRENT}/protection", "PUT", PROTECT_CURRENT, ".url"
         )
         self.note(f"protected: {url}")
         for branch in (MIRROR, "tuned-builds"):
             if not self.heads_on_origin(branch):
                 self.note(f"origin has no {branch}; not protected")
                 continue
-            url = self.gh.api(
+            url = self.github_write(
                 f"{repo_path}/branches/{branch}/protection",
-                method="PUT",
-                payload=PROTECT_NO_FORCE,
-                jq=".url",
+                "PUT",
+                PROTECT_NO_FORCE,
+                ".url",
             )
             self.note(f"protected ({branch}, no force/delete): {url}")
-        self.git.output("fetch", "origin", quiet=True, no_recurse_submodules=True)
-        self.git.output("remote", "set-head", "origin", "--auto")
+        if (
+            self.git.output("fetch", "origin", quiet=True, no_recurse_submodules=True)
+            is None
+            or self.git.output("remote", "set-head", "origin", "--auto") is None
+        ):
+            self.note("WARNING: could not refresh origin/HEAD; git remote set-head -a")
+
+    def github_write(
+        self, path: str, method: str, payload: dict[str, object], jq: str
+    ) -> str:
+        """gh api <method> <path> with <payload>; its answer, or refused on failure."""
+        answer = self.gh.api(path, method=method, payload=payload, jq=jq)
+        if not answer:
+            raise _Refused(
+                f"gh api {method} {path} failed; what is above this line is done, "
+                "the rest is not (re-run after fixing it)"
+            )
+        return answer
 
     def build_current(self) -> None:
         """current = upstream_mirror + quarantine + fork notice, in a scratch tree."""
@@ -338,14 +351,20 @@ class MigrateForkToCurrent:
             )
             if rc != 0:
                 raise _Refused(f"quarantine failed; {CURRENT} not created")
-            self.note(fork.ensure_fork_notice())
+            notice = fork.ensure_fork_notice()
+            if notice is None:
+                raise _Refused(f"cannot commit the fork notice; {CURRENT} not created")
+            self.note(notice)
         except _Refused:
             self.git.output("worktree", "remove", "--force", str(worktree))
             self.git.output("branch", "-D", CURRENT)
             raise
         finally:
             self.git.output("worktree", "remove", "--force", str(worktree))
-            scratch.rmdir()
+            try:
+                scratch.rmdir()
+            except OSError as error:
+                self.note(f"WARNING: scratch worktree left at {scratch}: {error}")
 
     def retire_old(self) -> None:
         """Delete the old mirror branch on origin and locally, if that loses nothing."""
@@ -363,13 +382,15 @@ class MigrateForkToCurrent:
                 "(unknown counts as unsafe)"
             )
         if db in self.remote_heads:
-            self.git.output(
+            fetched = self.git.output(
                 "fetch",
                 "origin",
                 f"+refs/heads/{db}:refs/remotes/origin/{db}",
                 quiet=True,
                 no_recurse_submodules=True,
             )
+            if fetched is None:
+                raise _Refused(f"refusing: cannot fetch origin/{db} to compare it")
             if not self.contained(f"refs/remotes/origin/{db}"):
                 raise _Refused(f"refusing: origin/{db} has commits {MIRROR} lacks")
             self.push("--delete", db)

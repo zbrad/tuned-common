@@ -90,11 +90,12 @@ class ForkRepo:
         tool = Path(root) / QUARANTINE_TOOL
         return tool if tool.is_file() else None
 
-    def ensure_fork_notice(self) -> str:
+    def ensure_fork_notice(self) -> Optional[str]:
         """Put the fork notice atop README.md in a commit of its own; what was done.
 
         Only README.md is handled: without one the caller is told to add it by hand.
-        Already present in the first three lines means nothing to do.
+        Already present in the first three lines means nothing to do. None when the
+        commit fails, so the caller can refuse to go on.
         """
         readme = self.git.path / "README.md"
         if not readme.is_file():
@@ -107,7 +108,7 @@ class ForkRepo:
             self.git.output("add", "README.md") is None
             or self.git.output("commit", quiet=True, message=FORK_NOTICE_COMMIT) is None
         ):
-            return "FAILED to commit the fork notice in README.md"
+            return None
         head = self.git.output("rev-parse", "HEAD", short=10)
         return f"added the fork notice to the top of README.md (own commit, {head})"
 
