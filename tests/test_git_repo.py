@@ -67,3 +67,47 @@ def test_git_repo_log_record_none_for_unknown_rev(
 ) -> None:
     repo = git_commit_at("2026-12-10T06:30:00-08:00")
     assert GitRepo(repo).log_record("no-such-rev", CommitInfo) is None
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_git_repo_is_fork_needs_upstream(
+    tmp_path: Path, git_commit_at: Callable[[str], Path]
+) -> None:
+    repo = git_commit_at("2026-12-10T06:30:00-08:00")
+    assert not GitRepo(repo).is_fork()
+    _git(repo, "remote", "add", "upstream", str(tmp_path / "up.git"))
+    assert GitRepo(repo).is_fork()
+    assert GitRepo(repo).has_remote("upstream")
+    assert not GitRepo(repo).has_remote("origin")
+
+
+def test_git_repo_current_branch_none_when_detached(
+    git_commit_at: Callable[[str], Path],
+) -> None:
+    repo = git_commit_at("2026-12-10T06:30:00-08:00")
+    _git(repo, "checkout", "-q", "-b", "work")
+    assert GitRepo(repo).current_branch() == "work"
+    _git(repo, "checkout", "-q", "--detach")
+    assert GitRepo(repo).current_branch() is None
+
+
+def test_git_repo_remote_default_branch_local_ref_then_remote(
+    tmp_path: Path, git_commit_at: Callable[[str], Path]
+) -> None:
+    seed = git_commit_at("2026-12-10T06:30:00-08:00")
+    _git(seed, "branch", "-M", "trunk")
+    up = tmp_path / "up.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(up)], check=True)
+    # A clone records upstream/HEAD locally.
+    cloned = tmp_path / "cloned"
+    subprocess.run(["git", "clone", "-q", "-o", "upstream", str(up), str(cloned)])
+    assert GitRepo(cloned).remote_default_branch("upstream") == "trunk"
+    # `git remote add` does not; then the remote's own HEAD is read.
+    added = GitFixture.init(tmp_path / "added")
+    _git(added, "remote", "add", "upstream", str(up))
+    _git(added, "fetch", "-q", "upstream")
+    assert GitRepo(added).remote_default_branch("upstream") == "trunk"
+    assert GitRepo(added).remote_default_branch("nope") is None

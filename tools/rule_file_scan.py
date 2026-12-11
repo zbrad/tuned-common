@@ -21,10 +21,10 @@ tools/rule_file_scan.sh is now a wrapper around this file.
 
 import sys
 from pathlib import Path
-from subprocess import run
-from typing import Optional
 
+import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from agent_rule_paths import AgentRulePaths
+from tuned_common.git_repo import GitRepo
 
 SHOWN = 8
 
@@ -50,8 +50,8 @@ class RuleFileScan:
 
     def here(self, directory: Path) -> int:
         """Warn about one repo's loadable rule files; always 0."""
-        top = self._git(directory, "rev-parse", "--show-toplevel")
-        if top is None or not self._is_fork(Path(top)):
+        top = GitRepo(directory).output("rev-parse", show_toplevel=True)
+        if top is None or not GitRepo(Path(top)).is_fork():
             return 0
         files = self.files_in_tree(Path(top))
         if not files:
@@ -85,12 +85,13 @@ class RuleFileScan:
             if not root.is_dir():
                 continue
             for repo in sorted(p for p in root.iterdir() if p.is_dir()):
-                if not (repo / ".git").exists() or not self._is_fork(repo):
+                git = GitRepo(repo)
+                if not (repo / ".git").exists() or not git.is_fork():
                     continue
-                branch = self._git(repo, "branch", "--show-current") or "detached"
+                branch = git.current_branch() or "detached"
                 n_tree = len(self.files_in_tree(repo))
-                ref = self._git(
-                    repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"
+                ref = git.output(
+                    "symbolic-ref", "refs/remotes/origin/HEAD", quiet=True, short=True
                 )
                 n_ref = str(len(self.files_in_ref(repo, ref))) if ref else "?"
                 state = "FILES" if n_tree > 0 or (ref and int(n_ref) > 0) else "ok"
@@ -104,23 +105,13 @@ class RuleFileScan:
 
     def files_in_tree(self, repo: Path) -> list[str]:
         """Loadable rule files in the working tree: tracked plus untracked, not ignored."""
-        listing = self._git(repo, "ls-files", "-co", "--exclude-standard") or ""
+        listing = GitRepo(repo).output("ls-files", "-co", "--exclude-standard") or ""
         return sorted({p for p in listing.splitlines() if self._paths.is_loadable(p)})
 
     def files_in_ref(self, repo: Path, ref: str) -> list[str]:
         """Loadable rule files in a committed tree."""
-        listing = self._git(repo, "ls-tree", "-r", "--name-only", ref) or ""
+        listing = GitRepo(repo).output("ls-tree", "-r", "--name-only", ref) or ""
         return [p for p in listing.splitlines() if self._paths.is_loadable(p)]
-
-    def _is_fork(self, repo: Path) -> bool:
-        """A fork is a repo with an `upstream` remote."""
-        return self._git(repo, "remote", "get-url", "upstream") is not None
-
-    @staticmethod
-    def _git(repo: Path, *args: str) -> Optional[str]:
-        """Run git in `repo`; stripped stdout, or None on failure."""
-        result = run(["git", "-C", str(repo), *args], capture_output=True, text=True)
-        return result.stdout.strip() if result.returncode == 0 else None
 
 
 if __name__ == "__main__":

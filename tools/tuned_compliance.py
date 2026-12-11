@@ -793,7 +793,7 @@ class TunedCompliance:
 
     def chk_J5(self) -> tuple[str, str]:
         """A fork tracks no agent rule file at a default-loaded path."""
-        if self.git.output("remote", "get-url", "upstream") is None:
+        if not self.git.is_fork():
             return "N/A", "no upstream remote: not a fork"
         rules = AgentRulePaths.load()
         files = [

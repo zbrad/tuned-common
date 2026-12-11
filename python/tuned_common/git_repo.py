@@ -126,3 +126,34 @@ class GitRepo:
         }
         names.update(local_out.split())
         return names
+
+    def has_remote(self, name: str) -> bool:
+        """Whether a remote of this name is configured."""
+        return self.output("remote", "get-url", name) is not None
+
+    def is_fork(self) -> bool:
+        """A fork is a repo with an `upstream` remote (docs/UPSTREAM_SYNC.md)."""
+        return self.has_remote("upstream")
+
+    def current_branch(self) -> Optional[str]:
+        """The checked-out branch's short name, or None when HEAD is detached."""
+        return self.output("symbolic-ref", "HEAD", quiet=True, short=True) or None
+
+    def remote_default_branch(self, remote: str) -> Optional[str]:
+        """<remote>'s default branch: its local HEAD ref, else asked of the remote.
+
+        The local refs/remotes/<remote>/HEAD needs no network; a clone made with
+        `git remote add` lacks it, so the remote's own HEAD is read with ls-remote.
+        None when neither answers.
+        """
+        local = self.output(
+            "symbolic-ref", f"refs/remotes/{remote}/HEAD", quiet=True, short=True
+        )
+        if local:
+            return local.removeprefix(f"{remote}/")
+        listing = self.output("ls-remote", remote, "HEAD", symref=True) or ""
+        for line in listing.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[0] == "ref:":
+                return fields[1].removeprefix("refs/heads/")
+        return None
