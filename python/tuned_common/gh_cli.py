@@ -1,8 +1,8 @@
 """GitHub CLI (gh) calls, shared by the tools ported from bash.
 
 Every gh call in the package goes through GhCli, as every git call goes through
-GitRepo: wheel_version_audit, tuned_compliance (E2), and migrate-fork-to-current and
-upstream-sync when they are ported. Tests subclass it and override _run, so no test
+GitRepo: wheel_version_audit, tuned_compliance (E2), migrate_fork_to_current, and
+upstream-sync when it is ported. Tests subclass it and override _run, so no test
 needs gh or the network.
 """
 
@@ -54,6 +54,13 @@ class GhCli:
         if payload is None:
             return self._checked(argv)
         return self._checked([*argv, "--input", "-"], json.dumps(payload))
+
+    def authenticated(self) -> bool:
+        """Whether gh is installed and logged in (gh auth status exits 0)."""
+        try:
+            return self._run(["auth", "status"], None).returncode == 0
+        except FileNotFoundError:
+            return False
 
     def lines(self, *args: str, **options: CliOption) -> list[str]:
         """output() split into lines; empty when the call fails or prints nothing."""

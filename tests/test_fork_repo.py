@@ -7,7 +7,7 @@ from typing import Callable, Optional
 
 import pytest
 
-from tuned_common.fork_repo import QUARANTINE_TOOL, ForkRepo
+from tuned_common.fork_repo import FORK_NOTICE, QUARANTINE_TOOL, ForkRepo
 from tuned_common.gh_cli import GhCli
 
 
@@ -93,3 +93,27 @@ def test_fork_repo_quarantine_runs_tool_on_checkout(tmp_path: Path, fork: Path) 
         == 0
     )
     assert out.read_text() == f"--apply --branch b {fork}"
+
+
+def test_fork_repo_fork_notice_once_and_needs_readme(
+    fork: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{key}_NAME", "t")
+        monkeypatch.setenv(f"GIT_{key}_EMAIL", "t@e")
+    repo = ForkRepo(fork, AnsweringGh({}))
+    assert repo.ensure_fork_notice().startswith("no README.md")
+    (fork / "README.md").write_text("# Proj\n")
+    subprocess.run(["git", "-C", str(fork), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(fork), "commit", "-qm", "readme"], check=True)
+    assert repo.ensure_fork_notice().startswith("added the fork notice")
+    assert (fork / "README.md").read_text() == FORK_NOTICE + "# Proj\n"
+    assert repo.ensure_fork_notice() == "fork notice already at the top of README.md"
+    log = subprocess.run(
+        ["git", "-C", str(fork), "log", "-1", "--format=%s%n%b"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert log.startswith("README: fork notice at the top")
+    assert "Assisted-by: Claude" in log

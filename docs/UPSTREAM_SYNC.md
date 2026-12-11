@@ -122,7 +122,7 @@ quarantine, `merge --apply` and `quarantine --apply` put a fork notice at the to
 conflicts there: keep both and re-run to restore the notice. `current` needs branch protection
 (see the experiment), and nobody uses GitHub's web Sync fork on it.
 
-Migration per fork: `tools/migrate-fork-to-current.sh --repo ~/gh/<repo>` (dry run; `--apply` to do it,
+Migration per fork: `python3 tools/migrate_fork_to_current.py --repo ~/gh/<repo>` (dry run; `--apply` to do it,
 `--retire-old` to also delete the old mirror branch `main`/`master`). It checks the fork and its
 GitHub parent, builds `upstream_mirror` and `current` (in a scratch worktree), pushes both as new
 branches, sets `current` as the GitHub default, protects it (pull request required), protects

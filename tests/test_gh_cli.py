@@ -56,3 +56,11 @@ def test_gh_lines_empty_on_failure_or_no_output() -> None:
     assert RecordingGh("a\nb\n").lines("repo", "list") == ["a", "b"]
     assert RecordingGh("", returncode=0).lines("repo", "list") == []
     assert RecordingGh("x", returncode=1).lines("repo", "list") == []
+
+
+def test_gh_authenticated_follows_auth_status_exit() -> None:
+    assert RecordingGh().authenticated()
+    assert not RecordingGh(returncode=1).authenticated()
+    gh = RecordingGh()
+    gh.authenticated()
+    assert gh.calls == [(["auth", "status"], None)]
