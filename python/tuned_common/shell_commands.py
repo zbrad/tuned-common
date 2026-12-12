@@ -32,11 +32,15 @@ Commands (the bash function each serves):
     read-build-info <elf>                    gpu_tuned_read_build_info
     verify-json-fields <json> [<name[:type]=expected>...]
                                             gpu_tuned__verify_json_fields
+    audit-report-reqs <report.json> <wheel>  gpu_tuned_audit_deps, what to audit
+    audit-freeze-reqs <freeze.txt>           gpu_tuned_audit_venv, what to audit
+    audit-verdict <audit.json> <allow-file>  _gpu_tuned_pip_audit_verdict
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
 
 from collections.abc import Callable
+from json import loads
 from logging import getLogger
 from pathlib import Path
 from platform import system
@@ -52,6 +56,7 @@ from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
+from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
@@ -122,6 +127,24 @@ class ShellCommands:
                 1,
                 _ANY,
                 self.verify_json_fields,
+            ),
+            "audit-report-reqs": (
+                "gpu_tuned_audit_deps",
+                2,
+                2,
+                self.audit_report_reqs,
+            ),
+            "audit-freeze-reqs": (
+                "gpu_tuned_audit_venv",
+                1,
+                1,
+                self.audit_freeze_reqs,
+            ),
+            "audit-verdict": (
+                "_gpu_tuned_pip_audit_verdict",
+                2,
+                2,
+                self.audit_verdict,
             ),
         }
 
@@ -299,6 +322,68 @@ class ShellCommands:
             self._stderr.write(f"ERROR: gpu_tuned_verify_build_info_json: {problem}.\n")
         if problems:
             raise _Refused("")
+
+    def audit_report_reqs(self, args: list[str]) -> None:
+        """pip's install report as requirements (stdout) and notes (stderr).
+
+        A wheel with no runtime dependencies leaves <report>.nodeps beside the report,
+        as the heredoc did: gpu_tuned_audit_deps reads that as a pass.
+        """
+        report = Path(args[0])
+        try:
+            data = loads(report.read_text(encoding="utf-8"))
+            requirements, notes = PipAuditReport.from_install_report(data, args[1])
+        except (OSError, ValueError) as error:
+            raise _Refused(str(error)) from None
+        self._write_lines(self._stderr, notes)
+        self._write_lines(self._stdout, requirements)
+        if not requirements and not notes:
+            Path(f"{report}.nodeps").touch()
+
+    def audit_freeze_reqs(self, args: list[str]) -> None:
+        """A venv's pip freeze as requirements (stdout) and notes (stderr)."""
+        try:
+            text = Path(args[0]).read_text(encoding="utf-8")
+        except OSError as error:
+            raise _Refused(str(error)) from None
+        requirements, notes = PipAuditReport.from_freeze(text)
+        self._write_lines(self._stderr, notes)
+        if not requirements:
+            self._write_lines(self._stderr, [f"ERROR: {NOTHING_PINNED}."])
+            raise _Refused("")
+        self._write_lines(self._stdout, requirements)
+
+    def audit_verdict(self, args: list[str]) -> None:
+        """The audit report lines, all on stdout as the heredoc printed them."""
+        allow_path = args[1]
+        try:
+            audit = loads(Path(args[0]).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise _Refused(f"cannot read pip-audit's JSON: {error}") from None
+        try:
+            allow_text = Path(allow_path).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            allow_text = ""
+        except OSError as error:
+            raise _Refused(str(error)) from None
+        try:
+            allowed = PipAuditReport.parse_allow(allow_text, allow_path)
+        except ValueError as error:
+            self._write_lines(self._stdout, [f"ERROR: {error}."])
+            raise _Refused("") from None
+        try:
+            lines, passed = PipAuditReport.verdict(audit, allowed)
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+        self._write_lines(self._stdout, lines)
+        if not passed:
+            raise _Refused("")
+
+    @staticmethod
+    def _write_lines(stream: TextIO, lines: list[str]) -> None:
+        """Each line to <stream>, newline-terminated."""
+        for line in lines:
+            stream.write(f"{line}\n")
 
     @staticmethod
     def _variant(args: list[str]) -> str:

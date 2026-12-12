@@ -3006,28 +3006,8 @@ gpu_tuned_audit_deps() {
                    --report "${work}/report.json" "$@" "${wheel}" \
             || { echo "ERROR: could not set up the audit venv or resolve the wheel's dependencies (network?)." >&2; rc=1; }
         if [[ ${rc} -eq 0 ]]; then
-            "${work}/venv/bin/python" -I - "${work}/report.json" "${wheel}" > "${work}/reqs.txt" <<'PY' || rc=1
-import json, re, sys
-report, wheel = sys.argv[1], sys.argv[2]
-own = re.sub(r"[-_.]+", "-", wheel.rsplit("/", 1)[-1].split("-", 1)[0]).lower()
-others = 0
-for item in json.load(open(report))["install"]:
-    meta = item["metadata"]
-    if re.sub(r"[-_.]+", "-", meta["name"]).lower() == own:
-        continue
-    others += 1
-    if item.get("is_direct"):
-        # A direct-URL dependency (our own tuned torch or flashinfer wheel) has a local version that is not on PyPI.
-        sys.stderr.write(f'not audited (direct URL, not on PyPI): {meta["name"]}=={meta["version"]}\n')
-        continue
-    if (item.get("download_info") or {}).get("url", "").startswith("file:"):
-        # Resolved from a local --find-links directory: one of our own sibling wheels.
-        sys.stderr.write(f'not audited (local wheel, not on PyPI): {meta["name"]}=={meta["version"]}\n')
-        continue
-    sys.stdout.write(f'{meta["name"]}=={meta["version"]}\n')
-if not others:
-    open(report + ".nodeps", "w").close()  # the wheel has no runtime dependencies: nothing to audit is a pass, not a failure
-PY
+            # Python since 2026-12-12: tuned_common.shell_commands (audit-report-reqs, on PipAuditReport); the heredoc it replaced is in git history.
+            _gpu_tuned_py audit-report-reqs "${work}/report.json" "${wheel}" > "${work}/reqs.txt" || rc=1
         fi
         if [[ ${rc} -eq 0 && -e "${work}/report.json.nodeps" ]]; then
             echo "the wheel has no runtime dependencies; nothing to audit."
@@ -3066,37 +3046,8 @@ gpu_tuned_audit_venv() {
                 || { sed 's/^/  /' "${work}/freeze.err" >&2; echo "ERROR: pip freeze failed in ${venv}." >&2; rc=1; }
         fi
         if [[ ${rc} -eq 0 ]]; then
-            python3 -I - "${work}/freeze.txt" > "${work}/reqs.txt" <<'PY' || rc=1
-import re, sys
-from urllib.parse import unquote
-n = 0
-for line in open(sys.argv[1]):
-    line = line.strip()
-    if not line or line.startswith("#"):
-        continue
-    m = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([^+\s]+)(\+\S+)?", line)
-    if not m:
-        # "name @ <url>": installed from a URL or file (our own tuned wheels). A wheel file name carries the version.
-        u = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*) @ (\S+)", line)
-        fname = u and unquote(u.group(2).split("#", 1)[0].split("?", 1)[0].rsplit("/", 1)[-1])  # drop #sha256=..., ?query
-        w = u and re.fullmatch(r"[^/-]+-([^-+/]+)(\+[^-/]+)?-[^/]+\.whl", fname)
-        if not w:
-            sys.stderr.write(f"not audited (not a pinned release or a wheel file): {line}\n")
-            continue
-        name, ver = u.group(1), w.group(1)
-        sys.stderr.write(f"audited as {name}=={ver} (installed from {fname})\n")
-        sys.stdout.write(f"{name}=={ver}\n")
-        n += 1
-        continue
-    name, ver, local = m.groups()
-    if local:
-        sys.stderr.write(f"audited as {name}=={ver} (installed {name}=={ver}{local}, a local version)\n")
-    sys.stdout.write(f"{name}=={ver}\n")
-    n += 1
-if not n:
-    sys.stderr.write("ERROR: the venv lists no pinned packages; the audit has nothing to check.\n")
-    sys.exit(1)
-PY
+            # Python since 2026-12-12: tuned_common.shell_commands (audit-freeze-reqs, on PipAuditReport); the heredoc it replaced is in git history.
+            _gpu_tuned_py audit-freeze-reqs "${work}/freeze.txt" > "${work}/reqs.txt" || rc=1
         fi
         if [[ ${rc} -eq 0 ]]; then
             python3 -m venv "${work}/venv" \
@@ -3122,47 +3073,8 @@ _gpu_tuned_pip_audit_verdict() {
     "${work}/venv/bin/pip-audit" --no-deps --disable-pip -r "${work}/reqs.txt" --format json \
         > "${work}/audit.json" 2> "${work}/audit.err" || true
     [[ -s "${work}/audit.json" ]] || { sed 's/^/  /' "${work}/audit.err" >&2; echo "ERROR: pip-audit produced no result." >&2; return 1; }
-    python3 -I - "${work}/audit.json" "${allow}" <<'PY'
-import json, sys
-audit_path, allow_path = sys.argv[1], sys.argv[2]
-allowed = {}
-try:
-    for line in open(allow_path):
-        line = line.split("#", 1)[0].strip()
-        if line:
-            ident, _, reason = line.partition(" ")
-            if not reason.strip():
-                sys.stdout.write(f"ERROR: {allow_path}: '{ident}' has no reason.\n")
-                sys.exit(1)
-            allowed[ident] = reason.strip()
-except FileNotFoundError:
-    pass
-alldeps = json.load(open(audit_path))["dependencies"]
-deps = [d for d in alldeps if "skip_reason" not in d]
-failed = False
-seen = set()
-for d in alldeps:
-    if "skip_reason" in d:
-        sys.stdout.write(f'not audited ({d["skip_reason"]}): {d["name"]}=={d.get("version", "?")}\n')
-sys.stdout.write(f"audited {len(deps)} packages: " + " ".join(f'{d["name"]}=={d["version"]}' for d in deps) + "\n")
-if not deps:
-    sys.stdout.write("ERROR: every dependency was skipped; the audit has nothing to check.\n")
-    sys.exit(1)
-for dep in deps:
-    for vuln in dep.get("vulns", []):
-        if (dep["name"], dep["version"], vuln["id"]) in seen:
-            continue
-        seen.add((dep["name"], dep["version"], vuln["id"]))
-        ids = {vuln["id"], *vuln.get("aliases", [])}
-        accepted = next((allowed[i] for i in ids if i in allowed), None)
-        fixes = ", ".join(vuln.get("fix_versions", [])) or "none"
-        tag = "ACCEPTED" if accepted else ("VIOLATION" if vuln.get("fix_versions") else "WARNING")
-        sys.stdout.write(f'{tag}: {dep["name"]}=={dep["version"]} {vuln["id"]} fixed in: {fixes}'
-                         + (f" ({accepted})" if accepted else "") + "\n")
-        failed = failed or tag == "VIOLATION"
-sys.stdout.write("RESULT: " + ("FAILED" if failed else "no vulnerable package has a fix available") + "\n")
-sys.exit(1 if failed else 0)
-PY
+    # Python since 2026-12-12: tuned_common.shell_commands (audit-verdict, on PipAuditReport); the heredoc it replaced is in git history.
+    _gpu_tuned_py audit-verdict "${work}/audit.json" "${allow}"
 }
 
 # gpu_tuned_install_setuptools -- put the current setuptools release in the active build venv, last (C8). setuptools is a
