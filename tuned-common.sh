@@ -100,33 +100,10 @@ gpu_tuned_assert_compute_cap() {
 # Fails if no cubins are found, if MULTIPLE arch targets are embedded
 # (this is supposed to be a single-arch tuned build, not a fat multi-arch
 # one), or if the one found doesn't match.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-arch, on CudaCheck); the text above is its specification.
 gpu_tuned_verify_arch() {
     local so_file="$1" expected_arch="$2"
-    if [[ ! -f "${so_file}" ]]; then
-        echo "ERROR: gpu_tuned_verify_arch: no such file: ${so_file}" >&2
-        return 1
-    fi
-    command -v cuobjdump >/dev/null 2>&1 || {
-        echo "ERROR: gpu_tuned_verify_arch: cuobjdump not found on PATH (expected under \$CUDA_HOME/bin)." >&2
-        return 1
-    }
-    local expected found found_count
-    expected="$(echo "${expected_arch}" | tr -d '.')"
-    found="$(cuobjdump --list-elf "${so_file}" 2>/dev/null | grep -oE 'sm_[0-9]+[a-z]?' | sort -u)"
-    if [[ -z "${found}" ]]; then
-        echo "ERROR: gpu_tuned_verify_arch: cuobjdump found no embedded cubins in ${so_file} at all." >&2
-        return 1
-    fi
-    found_count="$(echo "${found}" | wc -l)"
-    if [[ "${found_count}" -ne 1 ]]; then
-        echo "ERROR: ${so_file} embeds MULTIPLE arch targets ($(echo "${found}" | tr '\n' ' ')) -- this is supposed to be a single-arch tuned build, not a fat multi-arch one." >&2
-        return 1
-    fi
-    if [[ "${found}" != "sm_${expected}" ]]; then
-        echo "ERROR: ${so_file} is not built for sm_${expected} (found: ${found})." >&2
-        return 1
-    fi
-    echo "OK: ${so_file} confirmed single-arch ${found} (matches requested sm_${expected})"
+    _gpu_tuned_py verify-arch "${so_file}" "${expected_arch}"
 }
 
 # gpu_tuned_verify_cuda_compat <path-to-.so> <expected-cuda-ver> —
@@ -134,32 +111,10 @@ gpu_tuned_verify_arch() {
 # this build expects. CUDA's runtime ABI is only forward-compatible within
 # the same major version, so a minor-version mismatch is fine but a major
 # mismatch is a real problem.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-cuda-compat, on CudaCheck); the text above is its specification.
 gpu_tuned_verify_cuda_compat() {
     local so_file="$1" expected_cuda_ver="$2"
-    if [[ ! -f "${so_file}" ]]; then
-        echo "ERROR: gpu_tuned_verify_cuda_compat: no such file: ${so_file}" >&2
-        return 1
-    fi
-    command -v objdump >/dev/null 2>&1 || {
-        echo "ERROR: gpu_tuned_verify_cuda_compat: objdump not found on PATH." >&2
-        return 1
-    }
-    local needed found_major expected_major
-    needed="$(objdump -p "${so_file}" 2>/dev/null | grep -oE 'libcudart\.so\.[0-9]+' | head -1)"
-    if [[ -z "${needed}" ]]; then
-        echo "WARNING: ${so_file} has no direct libcudart.so.N NEEDED entry -- skipping CUDA runtime compat check." >&2
-        return 0
-    fi
-    found_major="${needed##*.}"
-    expected_major="${expected_cuda_ver%%.*}"
-    if [[ "${found_major}" != "${expected_major}" ]]; then
-        echo "ERROR: ${so_file} was linked against CUDA runtime major ${found_major}" \
-             "(${needed}), but this build expects CUDA ${expected_cuda_ver}" \
-             "(major ${expected_major}). CUDA's runtime ABI is only forward-compatible" \
-             "within the same major version." >&2
-        return 1
-    fi
-    echo "OK: ${so_file} CUDA runtime compat confirmed (${needed}, matches expected major ${expected_major})"
+    _gpu_tuned_py verify-cuda-compat "${so_file}" "${expected_cuda_ver}"
 }
 
 # gpu_tuned_verify_cccl_version <cccl-src-dir> <min-version> — confirms the
@@ -180,35 +135,10 @@ gpu_tuned_verify_cuda_compat() {
 # current CCCL). Without this check, silently pinning an older CCCL
 # (e.g. rolling back a rapids-cmake pin) would reintroduce that exact bug
 # with no build-time signal.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-cccl-version, on CudaCheck); the text above is its specification.
 gpu_tuned_verify_cccl_version() {
     local cccl_src_dir="$1" min_version="$2"
-    local version_file="${cccl_src_dir}/cccl-version.json"
-    if [[ ! -f "${version_file}" ]]; then
-        echo "WARNING: gpu_tuned_verify_cccl_version: no cccl-version.json found at ${version_file} -- skipping CCCL version check." >&2
-        return 0
-    fi
-    local found_major found_minor found_patch
-    found_major="$(grep -oE '"major"[[:space:]]*:[[:space:]]*[0-9]+' "${version_file}" | grep -oE '[0-9]+$')"
-    found_minor="$(grep -oE '"minor"[[:space:]]*:[[:space:]]*[0-9]+' "${version_file}" | grep -oE '[0-9]+$')"
-    found_patch="$(grep -oE '"patch"[[:space:]]*:[[:space:]]*[0-9]+' "${version_file}" | grep -oE '[0-9]+$')"
-    if [[ -z "${found_major}" || -z "${found_minor}" || -z "${found_patch}" ]]; then
-        echo "WARNING: gpu_tuned_verify_cccl_version: could not parse major/minor/patch from ${version_file} -- skipping CCCL version check." >&2
-        return 0
-    fi
-    local min_major min_minor min_patch
-    IFS='.' read -r min_major min_minor min_patch <<< "${min_version}"
-    local found_tuple min_tuple
-    found_tuple="$(printf '%05d%05d%05d' "${found_major}" "${found_minor}" "${found_patch}")"
-    min_tuple="$(printf '%05d%05d%05d' "${min_major:-0}" "${min_minor:-0}" "${min_patch:-0}")"
-    if [[ "${found_tuple}" < "${min_tuple}" ]]; then
-        echo "ERROR: CCCL ${found_major}.${found_minor}.${found_patch} (from ${version_file}) is older than the required minimum ${min_version}." >&2
-        echo "       CCCL < 3.4.0 lacks the warpspeed-scan fixes (NVIDIA/cccl#9207, #9781) needed to avoid a real" >&2
-        echo "       memory-corruption bug on Blackwell/SM_12x (thrust::exclusive_scan with mismatched" >&2
-        echo "       input/output types) -- see NVIDIA/raft#3141 (closed, not needed) for the empirical verification" >&2
-        echo "       this minimum is based on." >&2
-        return 1
-    fi
-    echo "OK: CCCL ${found_major}.${found_minor}.${found_patch} meets the minimum required version (${min_version})"
+    _gpu_tuned_py verify-cccl-version "${cccl_src_dir}" "${min_version}"
 }
 
 # gpu_tuned_load_toolkit <data-dir> <variant> <toolkit-id> — selects a CUDA
@@ -1054,24 +984,9 @@ gpu_tuned_fetch_nccl_release() {
 # is exactly this. A file no package owns, or a package with no +cuda flavour, is not judged here (the
 # toolkit file's pinned versions and the package gate cover those). Fails loudly naming file, package and both
 # flavours. Never installs or changes anything.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-bundled-cuda-flavor, on CudaCheck); the text above is its specification.
 gpu_tuned_verify_bundled_cuda_flavor() {
-    local want="${1:-}" f owner pkg ver flavour rc=0
-    shift || true
-    [[ "${want}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "ERROR: gpu_tuned_verify_bundled_cuda_flavor: <cuda-version> must look like 13.4, got '${want}'." >&2; return 1; }
-    command -v dpkg >/dev/null 2>&1 || { echo "WARNING: gpu_tuned_verify_bundled_cuda_flavor: dpkg not found; bundled CUDA flavours not checked." >&2; return 0; }
-    for f in "$@"; do
-        owner="$(dpkg -S "$(readlink -f "${f}")" 2>/dev/null | head -1)" || true
-        pkg="${owner%%:*}"
-        [[ -n "${owner}" && -n "${pkg}" ]] || continue
-        ver="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null || true)"
-        flavour="$(printf '%s' "${ver}" | sed -n 's/.*+cuda\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')"
-        [[ -n "${flavour}" ]] || continue
-        if [[ "${flavour}" != "${want}" ]]; then
-            echo "ERROR: gpu_tuned_verify_bundled_cuda_flavor: ${f} belongs to ${pkg} ${ver}, built for CUDA ${flavour}, but this package is for CUDA ${want}. Do not bundle it: pin a build made for ${want} (docs/ARCHITECTURE.md)." >&2
-            rc=1
-        fi
-    done
-    return "${rc}"
+    _gpu_tuned_py verify-bundled-cuda-flavor "${1:-}" "${@:2}"
 }
 
 # gpu_tuned_check_wheel_label <wheel-path> -- refuses (returns 1) unless the wheel's file name
@@ -2471,41 +2386,11 @@ gpu_tuned_verify_pin_honored() {
 # (CCCL is largely header-only and version-tolerant within a major
 # series) -- set GPU_TUNED_STRICT_TOOLKIT_MATCH=1 to make ANY
 # difference (including minor) fatal.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-cccl-toolkit-match, on CudaCheck); the text above is its specification.
 gpu_tuned_verify_cccl_toolkit_match() {
     local dep_dir="$1" pkg_name="$2" expected_cuda_ver="$3"
-    if [[ -z "${dep_dir}" || ! -d "${dep_dir}" ]]; then
-        echo "NOTE: gpu_tuned_verify_cccl_toolkit_match: no resolved directory for ${pkg_name} -- skipping." >&2
-        return 0
-    fi
-    local found_ver
-    found_ver="$(echo "${dep_dir}" | grep -oE '(cuda-|CUDA/v)[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+' | head -1)"
-    if [[ -z "${found_ver}" ]]; then
-        echo "NOTE: gpu_tuned_verify_cccl_toolkit_match: could not extract a CUDA version from" \
-             "${pkg_name}'s resolved path (${dep_dir}) -- skipping version comparison." >&2
-        return 0
-    fi
-    local found_major="${found_ver%%.*}" found_minor="${found_ver#*.}"
-    local expected_major="${expected_cuda_ver%%.*}" expected_minor="${expected_cuda_ver#*.}"
-    if [[ "${found_major}" != "${expected_major}" ]]; then
-        echo "ERROR: ${pkg_name} resolved to CUDA ${found_ver} (${dep_dir}), but this build is" \
-             "using CUDA ${expected_cuda_ver} (CUDA_HOME=${CUDA_HOME:-<unset>}) -- MAJOR version" \
-             "mismatch, real ABI break risk." >&2
-        return 1
-    fi
-    if [[ "${found_minor}" != "${expected_minor}" ]]; then
-        if [[ "${GPU_TUNED_STRICT_TOOLKIT_MATCH:-0}" == "1" ]]; then
-            echo "ERROR: ${pkg_name} resolved to CUDA ${found_ver} (${dep_dir}), but this build is" \
-                 "using CUDA ${expected_cuda_ver} -- minor version mismatch, and" \
-                 "GPU_TUNED_STRICT_TOOLKIT_MATCH=1 requires an exact major.minor match." >&2
-            return 1
-        fi
-        echo "WARNING: ${pkg_name} resolved to CUDA ${found_ver} (${dep_dir}), but this build is" \
-             "using CUDA ${expected_cuda_ver} -- minor version differs. Usually fine (CCCL is" \
-             "largely header-only and version-tolerant within a major series), but set" \
-             "GPU_TUNED_STRICT_TOOLKIT_MATCH=1 to make this fatal." >&2
-        return 0
-    fi
-    echo "OK: ${pkg_name} resolved to CUDA ${found_ver}, matches this build's CUDA ${expected_cuda_ver}"
+    _gpu_tuned_py verify-cccl-toolkit-match "${CUDA_HOME:-}" "${GPU_TUNED_STRICT_TOOLKIT_MATCH:-0}" \
+        "${dep_dir}" "${pkg_name}" "${expected_cuda_ver}"
 }
 
 # --- helpers that three or four consumers had copied (docs/ARCHITECTURE.md A7) -------------------------------

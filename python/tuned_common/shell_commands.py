@@ -59,6 +59,14 @@ Commands (the bash function each serves):
                                              gpu_tuned_verify_so_axes
     verify-unique-sonames <stage> <manifest> <keep> <assume> <mark-re> <so-mark>
         [<file>...]                          gpu_tuned_verify_unique_sonames
+    verify-arch <so> <arch>                  gpu_tuned_verify_arch
+    verify-cuda-compat <so> <cuda-version>   gpu_tuned_verify_cuda_compat
+    verify-cccl-version <cccl-src-dir> <min-version>
+                                             gpu_tuned_verify_cccl_version
+    verify-cccl-toolkit-match <cuda-home> <strict> <dir> <package> <cuda-version>
+                                             gpu_tuned_verify_cccl_toolkit_match
+    verify-bundled-cuda-flavor <cuda-version> [<file>...]
+                                             gpu_tuned_verify_bundled_cuda_flavor
     publish-release <pwd> <allow-counter> <prerelease> <target> <repo> <tag> <title>
         <notes> [<asset>...]                 gpu_tuned_publish_release
     publish-ready <pwd> <allow-counter> <target> <marker>
@@ -81,6 +89,7 @@ from typing import TextIO
 from tuned_common.build_info import BuildInfo
 from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
+from tuned_common.cuda_check import CudaCheck
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
@@ -257,6 +266,31 @@ class ShellCommands:
                 6,
                 _ANY,
                 self.verify_unique_sonames,
+            ),
+            "verify-arch": ("gpu_tuned_verify_arch", 2, 2, self.verify_arch),
+            "verify-cuda-compat": (
+                "gpu_tuned_verify_cuda_compat",
+                2,
+                2,
+                self.verify_cuda_compat,
+            ),
+            "verify-cccl-version": (
+                "gpu_tuned_verify_cccl_version",
+                2,
+                2,
+                self.verify_cccl_version,
+            ),
+            "verify-cccl-toolkit-match": (
+                "gpu_tuned_verify_cccl_toolkit_match",
+                5,
+                5,
+                self.verify_cccl_toolkit_match,
+            ),
+            "verify-bundled-cuda-flavor": (
+                "gpu_tuned_verify_bundled_cuda_flavor",
+                1,
+                _ANY,
+                self.verify_bundled_cuda_flavor,
             ),
         }
 
@@ -635,6 +669,36 @@ class ShellCommands:
         mark_re = mark_re or SonameGate.default_mark_re(so_mark)
         patterns = [keep, assume, mark_re]
         self._verdict(*SonameGate.verify_unique(stage, args[6:], manifest, patterns))
+
+    def verify_arch(self, args: list[str]) -> None:
+        """The library's cubins are exactly the one requested architecture."""
+        self._checked(*CudaCheck.arch(args[0], args[1]))
+
+    def verify_cuda_compat(self, args: list[str]) -> None:
+        """The NEEDED CUDA runtime has the build's CUDA major."""
+        self._checked(*CudaCheck.cuda_compat(args[0], args[1]))
+
+    def verify_cccl_version(self, args: list[str]) -> None:
+        """The fetched CCCL is at least the minimum version."""
+        self._checked(*CudaCheck.cccl_version(args[0], args[1]))
+
+    def verify_cccl_toolkit_match(self, args: list[str]) -> None:
+        """A resolved CMake package directory is from the build's CUDA toolkit."""
+        cuda_home, strict, dep_dir, package, expected = args
+        dep = [dep_dir, package]
+        self._checked(
+            *CudaCheck.cccl_toolkit_match(dep, expected, cuda_home, strict == "1")
+        )
+
+    def verify_bundled_cuda_flavor(self, args: list[str]) -> None:
+        """No bundled system file belongs to a package built for another CUDA."""
+        self._checked(*CudaCheck.bundled_flavor(args[0], args[1:]))
+
+    def _checked(self, rc: int, lines: list[tuple[bool, str]]) -> None:
+        """Print (on_stdout, text) lines in order; exit <rc>."""
+        self._say([(OUT if on_stdout else ERR, text) for on_stdout, text in lines])
+        if rc:
+            raise _Refused("", rc=rc)
 
     def _publisher(self, pwd: str, allow: str) -> ReleasePublish:
         """A ReleasePublish whose lines go to this command's streams, flushed."""
