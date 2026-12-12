@@ -249,3 +249,123 @@ def test_run_too_many_arguments_is_usage_error(run: RunFn) -> None:
     result = run("date-label", "a", "b")
     assert (result.rc, result.out) == (64, "")
     assert "gpu_tuned_date_label" in result.err
+
+
+@fixture
+def toolkits(tmp_path: Path) -> Path:
+    """A data dir with toolkits cu133 and cu1310, and a gb10 override of cu133."""
+    data = tmp_path / "data"
+    (data / "toolkits").mkdir(parents=True)
+    (data / "toolkits" / "cu133.env").write_text(
+        'TOOLKIT_ID="cu133"\nTOOLKIT_CUDA_VER="13.3"\n'
+        'TOOLKIT_CUDA_HOME="/opt/cuda 13.3"\nTOOLKIT_NVCC_RELEASE="13.3"\n'
+        'TOOLKIT_NCCL_VERSION="none"\n',
+        encoding="utf-8",
+    )
+    (data / "toolkits" / "cu1310.env").write_text(
+        '# a comment\nTOOLKIT_ID="cu1310"\nTOOLKIT_CUDA_VER="13.10"\n'
+        'TOOLKIT_CUDA_HOME="/y"\nTOOLKIT_NVCC_RELEASE="13.10"\n',
+        encoding="utf-8",
+    )
+    (data / "toolkits" / "gb10-cu133.env").write_text(
+        'TOOLKIT_NVCC_RELEASE="98.0"\n', encoding="utf-8"
+    )
+    return data
+
+
+def test_toolkit_list_prints_each_toolkit_sorted_without_overrides(
+    run: RunFn, toolkits: Path
+) -> None:
+    """Id, CUDA version and home, tab-separated; gb10-cu133.env is not a toolkit."""
+    result = run("toolkit-list", str(toolkits))
+    assert (result.rc, result.err) == (0, "")
+    assert result.out == "cu1310\t13.10\t/y\ncu133\t13.3\t/opt/cuda 13.3\n"
+
+
+def test_toolkit_list_unreadable_file_lists_its_id_with_question_mark(
+    run: RunFn, toolkits: Path
+) -> None:
+    """A file that is not plain KEY="value" still lists, so the listing is complete."""
+    (toolkits / "toolkits" / "cu999.env").write_text("export X=1\n", encoding="utf-8")
+    assert "cu999\t?\t\n" in run("toolkit-list", str(toolkits)).out
+
+
+def test_toolkit_list_no_toolkits_prints_nothing(run: RunFn, tmp_path: Path) -> None:
+    """An empty or missing toolkits dir lists nothing and succeeds."""
+    result = run("toolkit-list", str(tmp_path))
+    assert (result.rc, result.out) == (0, "")
+
+
+def test_toolkit_env_prints_shell_quoted_keys_with_override_on_top(
+    run: RunFn, toolkits: Path
+) -> None:
+    """Each key once, the variant file's value winning, quoted so eval keeps spaces."""
+    result = run("toolkit-env", str(toolkits), "gb10", "cu133")
+    assert (result.rc, result.err) == (0, "")
+    assert result.out.splitlines() == [
+        "TOOLKIT_ID=cu133",
+        "TOOLKIT_CUDA_VER=13.3",
+        "TOOLKIT_CUDA_HOME='/opt/cuda 13.3'",
+        "TOOLKIT_NVCC_RELEASE=98.0",
+        "TOOLKIT_NCCL_VERSION=none",
+    ]
+
+
+def test_toolkit_env_other_variant_gets_base_file(run: RunFn, toolkits: Path) -> None:
+    """The gb10 override does not apply to rtx40."""
+    result = run("toolkit-env", str(toolkits), "rtx40", "cu133")
+    assert "TOOLKIT_NVCC_RELEASE=13.3\n" in result.out
+
+
+def test_toolkit_env_unknown_id_is_refused_listing_available(
+    run: RunFn, toolkits: Path
+) -> None:
+    """Bash's two lines, without a full stop; nothing on stdout."""
+    result = run("toolkit-env", str(toolkits), "gb10", "cu000")
+    assert (result.rc, result.out) == (1, "")
+    assert result.err == (
+        f"ERROR: gpu_tuned_load_toolkit: no toolkit file "
+        f"{toolkits / 'toolkits' / 'cu000.env'}\n"
+        f"       available toolkits: cu1310 cu133\n"
+    )
+
+
+def test_toolkit_env_missing_key_is_refused(run: RunFn, toolkits: Path) -> None:
+    """A required key unset is named, and nothing is printed for eval."""
+    (toolkits / "toolkits" / "cu140.env").write_text(
+        'TOOLKIT_ID="cu140"\nTOOLKIT_CUDA_VER="14.0"\n', encoding="utf-8"
+    )
+    result = run("toolkit-env", str(toolkits), "gb10", "cu140")
+    assert (result.rc, result.out) == (1, "")
+    assert "does not set TOOLKIT_CUDA_HOME" in result.err
+
+
+def test_toolkit_env_wrong_toolkit_id_is_refused(run: RunFn, toolkits: Path) -> None:
+    """A file whose TOOLKIT_ID disagrees with its name."""
+    (toolkits / "toolkits" / "cu112.env").write_text(
+        'TOOLKIT_ID="cu111"\nTOOLKIT_CUDA_VER="1.1"\nTOOLKIT_CUDA_HOME="/x"\n'
+        'TOOLKIT_NVCC_RELEASE="1.1"\n',
+        encoding="utf-8",
+    )
+    result = run("toolkit-env", str(toolkits), "gb10", "cu112")
+    assert (result.rc, result.out) == (1, "")
+    assert "sets TOOLKIT_ID=cu111, expected cu112" in result.err
+
+
+@mark.parametrize(
+    "line",
+    [
+        'TOOLKIT_CUDA_HOME="$(touch /tmp/owned)"',
+        "TOOLKIT_CUDA_HOME=`id`",
+        'export TOOLKIT_CUDA_HOME="/x"',
+        'TOOLKIT_CUDA_HOME="/x"; id',
+    ],
+)
+def test_toolkit_env_shell_code_in_file_is_refused_before_eval(
+    run: RunFn, toolkits: Path, line: str
+) -> None:
+    """The files used to be sourced; now anything but KEY="value" is refused."""
+    (toolkits / "toolkits" / "gb10-cu133.env").write_text(f"{line}\n", encoding="utf-8")
+    result = run("toolkit-env", str(toolkits), "gb10", "cu133")
+    assert (result.rc, result.out) == (1, "")
+    assert "not a plain KEY=" in result.err

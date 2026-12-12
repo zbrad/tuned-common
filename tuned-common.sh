@@ -232,8 +232,8 @@ gpu_tuned_verify_cccl_version() {
 
 # gpu_tuned_load_toolkit <data-dir> <variant> <toolkit-id> — selects a CUDA
 # toolkit from <data-dir>/toolkits/<toolkit-id>.env (e.g. cu133), then
-# sources the optional <data-dir>/toolkits/<variant>-<toolkit-id>.env, which
-# overrides any key. The toolkit is always one that was named: there is no
+# reads the optional <data-dir>/toolkits/<variant>-<toolkit-id>.env, which
+# overrides any key (both as plain KEY="value" lines, through Python; see below). The toolkit is always one that was named: there is no
 # default and no "highest defined" or "newest installed" guess, so a build can
 # never silently use a toolkit nobody chose. With no id it is an error that
 # lists the defined toolkits (with their CUDA version and whether the install
@@ -251,23 +251,18 @@ gpu_tuned_verify_cccl_version() {
 gpu_tuned_load_toolkit() {
     local data_dir="$1" variant="$2" tk="${3:-}"
     if [[ -z "${tk}" ]]; then
-        local f id v home listing="" ids=() n
-        for f in "${data_dir}"/toolkits/*.env; do
-            [[ -f "${f}" ]] || continue
-            id="$(basename "${f}" .env)"
-            [[ "${id}" == *-cu* ]] && continue   # a per-variant override file (any variant's), not a toolkit
-            v="$(sed -n 's/^TOOLKIT_CUDA_VER="\(.*\)"$/\1/p' "${f}" | head -1)"
-            ids+=("${id}")
-            listing+=" ${id}(${v:-?})"
-        done
+        local id v home defined listing="" ids=() vers=() homes=() n
+        defined="$(_gpu_tuned_py toolkit-list "${data_dir}")" || return 1
+        while IFS=$'\t' read -r id v home; do
+            [[ -n "${id}" ]] || continue
+            ids+=("${id}"); vers+=("${v}"); homes+=("${home}")
+            listing+=" ${id}(${v})"
+        done <<< "${defined}"
         if [[ -t 0 && -t 2 && ${#ids[@]} -gt 0 ]]; then
             echo "No toolkit was specified. Defined toolkits (set CUDA_TAG or CUDA_VER to skip this question):" >&2
-            n=0
-            for id in "${ids[@]}"; do
-                n=$((n + 1))
-                v="$(sed -n 's/^TOOLKIT_CUDA_VER="\(.*\)"$/\1/p' "${data_dir}/toolkits/${id}.env" | head -1)"
-                home="$(sed -n 's/^TOOLKIT_CUDA_HOME="\(.*\)"$/\1/p' "${data_dir}/toolkits/${id}.env" | head -1)"
-                printf '  %d) %s  CUDA %s  %s\n' "${n}" "${id}" "${v:-?}" "$([[ -d "${home}" ]] && echo "installed at ${home}" || echo "NOT installed (${home})")" >&2
+            for n in "${!ids[@]}"; do
+                home="${homes[${n}]}"
+                printf '  %d) %s  CUDA %s  %s\n' "$((n + 1))" "${ids[${n}]}" "${vers[${n}]}" "$([[ -d "${home}" ]] && echo "installed at ${home}" || echo "NOT installed (${home})")" >&2
             done
             local answer
             read -r -p "Use which toolkit (number or id, empty to cancel)? " answer </dev/stdin || answer=""
@@ -287,33 +282,14 @@ gpu_tuned_load_toolkit() {
             return 1
         fi
     fi
-    local base="${data_dir}/toolkits/${tk}.env"
-    local over="${data_dir}/toolkits/${variant}-${tk}.env"
-    if [[ ! -f "${base}" ]]; then
-        local f avail=""
-        for f in "${data_dir}"/toolkits/*.env; do
-            [[ -f "${f}" && "$(basename "${f}" .env)" != *-cu* ]] && avail+=" $(basename "${f}" .env)"
-        done
-        echo "ERROR: gpu_tuned_load_toolkit: no toolkit file ${base}" >&2
-        echo "       available toolkits:${avail:- (none)}" >&2
-        return 1
-    fi
+    # Reading and checking toolkits/<tk>.env and toolkits/<variant>-<tk>.env is Python since 2026-12-11
+    # (tuned_common.shell_commands toolkit-env, ToolkitSpec.read): the files are read as plain KEY="value" lines and
+    # printed shell-quoted, never sourced. A refusal (no such file, a key unset, a TOOLKIT_ID that is not <tk>, a
+    # malformed line) leaves the caller's variables as they were.
+    local assignments
+    assignments="$(_gpu_tuned_py toolkit-env "${data_dir}" "${variant}" "${tk}")" || return 1
     unset TOOLKIT_ID TOOLKIT_CUDA_VER TOOLKIT_CUDA_HOME TOOLKIT_NVCC_RELEASE TOOLKIT_NCCL_VERSION
-    # shellcheck disable=SC1090
-    source "${base}"
-    # shellcheck disable=SC1090
-    [[ -f "${over}" ]] && source "${over}"
-    local k
-    for k in TOOLKIT_ID TOOLKIT_CUDA_VER TOOLKIT_CUDA_HOME TOOLKIT_NVCC_RELEASE; do
-        if [[ -z "${!k:-}" ]]; then
-            echo "ERROR: gpu_tuned_load_toolkit: ${base} does not set ${k}" >&2
-            return 1
-        fi
-    done
-    if [[ "${TOOLKIT_ID}" != "${tk}" ]]; then
-        echo "ERROR: gpu_tuned_load_toolkit: ${base} sets TOOLKIT_ID=${TOOLKIT_ID}, expected ${tk}" >&2
-        return 1
-    fi
+    eval "${assignments}"
     if [[ -n "${CUDA_HOME:-}" && "${CUDA_HOME}" != "${TOOLKIT_CUDA_HOME}" ]]; then
         echo "ERROR: gpu_tuned_load_toolkit: CUDA_HOME is '${CUDA_HOME}' but toolkit ${tk} requires ${TOOLKIT_CUDA_HOME}." >&2
         echo "       Unset CUDA_HOME or point it at the toolkit-versioned directory." >&2

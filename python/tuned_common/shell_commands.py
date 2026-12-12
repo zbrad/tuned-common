@@ -21,6 +21,10 @@ Commands (the bash function each serves):
                                             gpu_tuned_native_tag
     taken-date-labels [<dir>] [<remote>]     gpu_tuned_taken_date_labels
     allocate-date-label [<dir>] [<remote>]   gpu_tuned_allocate_date_label
+    toolkit-list <data-dir>                  gpu_tuned_load_toolkit, no toolkit named:
+                                             "<id>\t<cuda-ver>\t<cuda-home>" per toolkit
+    toolkit-env <data-dir> <variant> <id>    gpu_tuned_load_toolkit, the files' keys as
+                                             shell-quoted KEY=value lines for eval
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -28,6 +32,7 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 from collections.abc import Callable
 from logging import getLogger
 from pathlib import Path
+from shlex import quote
 from sys import stderr as sys_stderr
 from sys import stdin as sys_stdin
 from sys import stdout as sys_stdout
@@ -36,7 +41,9 @@ from typing import TextIO
 from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
+from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
+from tuned_common.toolkit_spec import ToolkitSpec
 
 logger = getLogger(__name__)
 
@@ -45,6 +52,11 @@ USAGE = 64
 
 class _Refused(Exception):
     """A command's failure: its message goes to stderr after the bash function name."""
+
+    def __init__(self, message: str, end: str = ".") -> None:
+        """<message>, ended with <end> ("" where bash wrote no full stop)."""
+        super().__init__(message)
+        self.end = end
 
 
 class ShellCommands:
@@ -71,6 +83,8 @@ class ShellCommands:
                 2,
                 self.allocate_date_label,
             ),
+            "toolkit-list": ("gpu_tuned_load_toolkit", 1, 1, self.toolkit_list),
+            "toolkit-env": ("gpu_tuned_load_toolkit", 3, 3, self.toolkit_env),
         }
 
     @classmethod
@@ -101,7 +115,7 @@ class ShellCommands:
         try:
             command(args)
         except _Refused as refused:
-            self._stderr.write(f"ERROR: {function}: {refused}.\n")
+            self._stderr.write(f"ERROR: {function}: {refused}{refused.end}\n")
             return 1
         return 0
 
@@ -156,6 +170,37 @@ class ShellCommands:
         except ValueError as error:
             raise _Refused(str(error)) from None
         self._print(str(label))
+
+    def toolkit_list(self, args: list[str]) -> None:
+        """Each defined toolkit's id, CUDA version and home, tab-separated, sorted.
+
+        For bash's listing and prompt when no toolkit is named. A file that cannot be
+        read still lists its id, with "?" for the version and an empty home.
+        """
+        data_dir = Path(args[0])
+        for tag in ToolkitSpec.defined(data_dir):
+            try:
+                values = EnvFile.read(data_dir / "toolkits" / f"{tag}.env")
+            except ValueError:
+                values = {}
+            ver = values.get("TOOLKIT_CUDA_VER") or "?"
+            self._print(f"{tag}\t{ver}\t{values.get('TOOLKIT_CUDA_HOME', '')}")
+
+    def toolkit_env(self, args: list[str]) -> None:
+        """The toolkit's keys (override applied) as KEY='value' lines, for eval."""
+        data_dir, variant, tag = Path(args[0]), args[1], args[2]
+        base = data_dir / "toolkits" / f"{tag}.env"
+        if not base.is_file():
+            listed = " ".join(ToolkitSpec.defined(data_dir)) or "(none)"
+            raise _Refused(
+                f"no toolkit file {base}\n       available toolkits: {listed}", end=""
+            )
+        try:
+            values = ToolkitSpec.read(data_dir, variant, tag)
+        except ValueError as error:
+            raise _Refused(str(error), end="") from None
+        for key, value in values.items():
+            self._print(f"{key}={quote(value)}")
 
     def _print(self, text: str) -> None:
         """One line of the command's answer on stdout."""
