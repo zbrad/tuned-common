@@ -926,50 +926,14 @@ gpu_tuned_require_clean_tree() {
 # It replaces the free-text stamp of gpu_tuned_embed_build_info, which stays for repos that have not
 # moved. Fields are given as name=value arguments: a dotted name nests (fork.url=... puts "url" in the
 # "fork" object), a :int, :bool or :null suffix on the name sets the JSON type (everything else is a
-# string). The writer is python3's json module, so quoting and escaping are never hand-built.
+# string). The writer is python3's json module (tuned_common.build_info since 2026-12-12), so quoting and
+# escaping are never hand-built.
 
 # gpu_tuned_build_info_json [name[:type]=value]... -- prints the JSON object, "schema" first. Fails loudly
 # on a bad name, a bad int or bool, a duplicate, or a name that is both a value and a parent.
+# Python since 2026-12-12: tuned_common.shell_commands (build-info-json, on BuildInfo); the text above is its specification.
 gpu_tuned_build_info_json() {
-    command -v python3 >/dev/null || { echo "ERROR: gpu_tuned_build_info_json: python3 is required." >&2; return 1; }
-    python3 - "$@" <<'PY'
-import json, re, sys
-KEY = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
-obj = {"schema": "tuned-build-info/1"}
-seen = set()
-for arg in sys.argv[1:]:
-    name, sep, value = arg.partition("=")
-    if not sep:
-        sys.exit("ERROR: gpu_tuned_build_info_json: '%s' is not name=value." % arg)
-    typ = "str"
-    if ":" in name:
-        name, typ = name.rsplit(":", 1)
-    if typ not in ("str", "int", "bool", "null") or not KEY.match(name):
-        sys.exit("ERROR: gpu_tuned_build_info_json: bad field name or type in '%s'." % arg)
-    if typ == "int":
-        if not re.fullmatch(r"0|[1-9][0-9]*", value):
-            sys.exit("ERROR: gpu_tuned_build_info_json: %s is not a canonical integer: '%s'." % (name, value))
-        value = int(value)
-    elif typ == "bool":
-        if value not in ("true", "false"):
-            sys.exit("ERROR: gpu_tuned_build_info_json: %s must be true or false, got '%s'." % (name, value))
-        value = (value == "true")
-    elif typ == "null":
-        value = None
-    if re.search(r"[\x00-\x1f]", str(value) if value is not None else ""):
-        sys.exit("ERROR: gpu_tuned_build_info_json: %s contains a control character." % name)
-    parts = name.split(".")
-    node = obj
-    for i, part in enumerate(parts[:-1]):
-        child = node.setdefault(part, {})
-        if not isinstance(child, dict):
-            sys.exit("ERROR: gpu_tuned_build_info_json: %s is both a value and a parent." % ".".join(parts[: i + 1]))
-        node = child
-    if parts[-1] in node:
-        sys.exit("ERROR: gpu_tuned_build_info_json: duplicate or conflicting field %s." % name)
-    node[parts[-1]] = value
-print(json.dumps(obj, ensure_ascii=True, separators=(",", ":")))
-PY
+    _gpu_tuned_py build-info-json "$@"
 }
 
 # gpu_tuned__git_info_fields -- name=value lines describing the checkout: fork.url, fork.commit (40 hex),
@@ -1047,39 +1011,11 @@ gpu_tuned_write_build_info_json() {
 # "...","text":"..."} so old artifacts stay readable by the same tooling. Returns 1 with a message if the file
 # carries neither. Reads the ELF section table itself (little-endian ELF64, which every target here is),
 # never rewrites the file, and needs only python3.
+# Python since 2026-12-12: tuned_common.shell_commands (read-build-info, on BuildInfo); the text above is its specification.
 gpu_tuned_read_build_info() {
     local file="${1:-}"
     [ -f "${file}" ] || { echo "ERROR: gpu_tuned_read_build_info: ${file:-<none>} is not a file." >&2; return 1; }
-    python3 - "${file}" <<'PY'
-import json, struct, sys
-path = sys.argv[1]
-data = open(path, "rb").read()
-if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
-    sys.exit("ERROR: gpu_tuned_read_build_info: %s is not a little-endian ELF64 file." % path)
-shoff, = struct.unpack_from("<Q", data, 0x28)
-shentsize, shnum, shstrndx = struct.unpack_from("<HHH", data, 0x3A)
-secs = []
-for i in range(shnum):
-    name, typ, flags, addr, off, size = struct.unpack_from("<IIQQQQ", data, shoff + i * shentsize)
-    secs.append((name, typ, off, size))
-stroff = secs[shstrndx][2]
-def sname(n):
-    end = data.index(b"\0", stroff + n)
-    return data[stroff + n:end].decode("ascii", "replace")
-found = {sname(n): (off, size) for n, typ, off, size in secs if typ != 0}
-if ".tuned_build_info" in found:
-    off, size = found[".tuned_build_info"]
-    text = data[off:off + size].decode("utf-8").rstrip("\0\n")
-    json.loads(text)
-    print(text)
-    sys.exit(0)
-for name in sorted(found):
-    if name.endswith("_build_info"):
-        off, size = found[name]
-        print(json.dumps({"schema": "text", "section": name, "text": data[off:off + size].decode("utf-8", "replace").rstrip("\0\n")}, separators=(",", ":")))
-        sys.exit(0)
-sys.exit("ERROR: gpu_tuned_read_build_info: %s has no .tuned_build_info (or legacy *_build_info) section." % path)
-PY
+    _gpu_tuned_py read-build-info "${file}"
 }
 
 # gpu_tuned_verify_build_info_json <elf> [name[:type]=expected]... -- reads the stamp and requires each given
@@ -1104,31 +1040,9 @@ gpu_tuned_verify_build_info_json_file() {
 }
 
 # gpu_tuned__verify_json_fields <json-text> [name[:type]=expected]... -- (internal) shared by the two verifiers above.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-json-fields, on BuildInfo); the text above is its specification.
 gpu_tuned__verify_json_fields() {
-    python3 - "$@" <<'PY'
-import json, re, sys
-try:
-    obj = json.loads(sys.argv[1])
-except ValueError as e:
-    sys.exit("ERROR: gpu_tuned_verify_build_info_json: the stamp is not valid JSON (%s)." % e)
-bad = 0
-for arg in sys.argv[2:]:
-    name, _, want = arg.partition("=")
-    typ = "str"
-    if ":" in name:
-        name, typ = name.rsplit(":", 1)
-    if typ == "int":
-        want = int(want)
-    elif typ == "bool":
-        want = (want == "true")
-    node = obj
-    for part in name.split("."):
-        node = node.get(part) if isinstance(node, dict) else None
-    if node != want:
-        print("ERROR: gpu_tuned_verify_build_info_json: field %s is %r, expected %r." % (name, node, want), file=sys.stderr)
-        bad = 1
-sys.exit(bad)
-PY
+    _gpu_tuned_py verify-json-fields "$@"
 }
 
 # gpu_tuned_fetch_nccl_release <release-tag> <dest-dir> -- download a zbrad/nccl release, check the tarball

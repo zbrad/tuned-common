@@ -28,6 +28,10 @@ Commands (the bash function each serves):
     jobs                                     gpu_tuned_jobs
     assert-platform <uname-m> [<variant>]    gpu_tuned_assert_platform
     assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
+    build-info-json [<name[:type]=value>...] gpu_tuned_build_info_json
+    read-build-info <elf>                    gpu_tuned_read_build_info
+    verify-json-fields <json> [<name[:type]=expected>...]
+                                            gpu_tuned__verify_json_fields
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -42,6 +46,7 @@ from sys import stdin as sys_stdin
 from sys import stdout as sys_stdout
 from typing import TextIO
 
+from tuned_common.build_info import BuildInfo
 from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
@@ -54,6 +59,7 @@ from tuned_common.toolkit_spec import ToolkitSpec
 logger = getLogger(__name__)
 
 USAGE = 64
+_ANY = 1 << 30  # no upper bound on a command's arguments
 
 
 class _Refused(Exception):
@@ -99,6 +105,24 @@ class ShellCommands:
                 self.assert_platform,
             ),
             "assert-host-os": ("gpu_tuned_assert_host_os", 1, 2, self.assert_host_os),
+            "build-info-json": (
+                "gpu_tuned_build_info_json",
+                0,
+                _ANY,
+                self.build_info_json,
+            ),
+            "read-build-info": (
+                "gpu_tuned_read_build_info",
+                1,
+                1,
+                self.read_build_info,
+            ),
+            "verify-json-fields": (
+                "gpu_tuned_verify_build_info_json",
+                1,
+                _ANY,
+                self.verify_json_fields,
+            ),
         }
 
     @classmethod
@@ -129,7 +153,8 @@ class ShellCommands:
         try:
             command(args)
         except _Refused as refused:
-            self._stderr.write(f"ERROR: {function}: {refused}{refused.end}\n")
+            if str(refused):
+                self._stderr.write(f"ERROR: {function}: {refused}{refused.end}\n")
             return 1
         return 0
 
@@ -249,6 +274,31 @@ class ShellCommands:
                     "here would emit an ELF labelled as Windows."
                 )
             raise _Refused(message, end="")
+
+    def build_info_json(self, args: list[str]) -> None:
+        """The build-info JSON object for name[:type]=value fields, schema first."""
+        try:
+            self._print(BuildInfo.json_text(args))
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+
+    def read_build_info(self, args: list[str]) -> None:
+        """The stamp of an ELF file as one line of JSON."""
+        try:
+            self._print(BuildInfo.read(Path(args[0])))
+        except (OSError, ValueError) as error:
+            raise _Refused(str(error)) from None
+
+    def verify_json_fields(self, args: list[str]) -> None:
+        """Require each name[:type]=expected field; one error line per wrong field."""
+        try:
+            problems = BuildInfo.mismatches(args[0], args[1:])
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+        for problem in problems:
+            self._stderr.write(f"ERROR: gpu_tuned_verify_build_info_json: {problem}.\n")
+        if problems:
+            raise _Refused("")
 
     @staticmethod
     def _variant(args: list[str]) -> str:
