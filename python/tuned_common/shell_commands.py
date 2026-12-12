@@ -49,6 +49,9 @@ Commands (the bash function each serves):
     release-ready <prerelease> <marker> <repo> <tag> <title> <notes> [<asset>...]
                                              gpu_tuned_release_ready
     check-wheel-label <path> <allow-counter> gpu_tuned_check_wheel_label
+    assert-versioned-runpath [<so>...]       gpu_tuned_assert_versioned_runpath
+    verify-toolkit-libs <cuda-home> <toolkit-lib-dir> [<elf>...]
+                                             gpu_tuned_verify_toolkit_libs
     publish-release <pwd> <allow-counter> <prerelease> <target> <repo> <tag> <title>
         <notes> [<asset>...]                 gpu_tuned_publish_release
     publish-ready <pwd> <allow-counter> <target> <marker>
@@ -75,6 +78,7 @@ from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
 from tuned_common.gh_cli import GhCli
+from tuned_common.loader_check import LoaderCheck
 from tuned_common.native_tag import NativeTag
 from tuned_common.release_gates import ReleaseGates
 from tuned_common.release_publish import ReleasePublish
@@ -215,6 +219,18 @@ class ShellCommands:
                 self.publish_release,
             ),
             "publish-ready": ("gpu_tuned_publish_ready", 4, 4, self.publish_ready),
+            "assert-versioned-runpath": (
+                "gpu_tuned_assert_versioned_runpath",
+                0,
+                _ANY,
+                self.assert_versioned_runpath,
+            ),
+            "verify-toolkit-libs": (
+                "gpu_tuned_verify_toolkit_libs",
+                2,
+                _ANY,
+                self.verify_toolkit_libs,
+            ),
         }
 
     @classmethod
@@ -540,6 +556,26 @@ class ShellCommands:
         """publish.sh: check the ready-marker's record, publish it, retire it."""
         pwd, allow, target, marker = args
         if not self._publisher(pwd, allow).publish_ready(marker, target):
+            raise _Refused("")
+
+    def assert_versioned_runpath(self, args: list[str]) -> None:
+        """Refuse libraries whose RUNPATH goes through /usr/local/cuda[-<major>]."""
+        errors = [LoaderCheck.unversioned_runpath(path) for path in args]
+        self._say([(ERR, error) for error in errors if error is not None])
+        if any(error is not None for error in errors):
+            raise _Refused("")
+
+    def verify_toolkit_libs(self, args: list[str]) -> None:
+        """Refuse CUDA libraries that ldd resolves outside <cuda-home>."""
+        cuda_home, lib_dir, *paths = args
+        if not lib_dir:
+            raise _Refused("no toolkit loaded (call gpu_tuned_load_toolkit first)")
+        failed = False
+        for path in paths:
+            errors = LoaderCheck.toolkit_libs(path, cuda_home, lib_dir)
+            self._say([(ERR, error) for error in errors])
+            failed = failed or bool(errors)
+        if failed:
             raise _Refused("")
 
     def _publisher(self, pwd: str, allow: str) -> ReleasePublish:

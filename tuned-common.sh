@@ -376,16 +376,9 @@ gpu_tuned_check_toolkit_path() {
 
 # gpu_tuned_assert_versioned_runpath <so>... -- fail if a library's RUNPATH/RPATH points through the unversioned
 # /usr/local/cuda[-<major>] (the update-alternatives link), which would bind a different toolkit than the one it was built with.
+# Python since 2026-12-12: tuned_common.shell_commands (assert-versioned-runpath, on LoaderCheck); the text above is its specification.
 gpu_tuned_assert_versioned_runpath() {
-    local f bad rc=0
-    for f in "$@"; do
-        bad="$(readelf -d "${f}" | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\]/\2/p' | tr ':' '\n' | grep -E '^/usr/local/cuda(-[0-9]+)?(/|$)' || true)"
-        if [[ -n "${bad}" ]]; then
-            echo "ERROR: ${f} has an unversioned CUDA path in its RUNPATH: ${bad}" >&2
-            rc=1
-        fi
-    done
-    return "${rc}"
+    _gpu_tuned_py assert-versioned-runpath "$@"
 }
 
 # gpu_tuned_verify_toolkit_libs <elf>... — resolves each file's libraries
@@ -395,29 +388,9 @@ gpu_tuned_assert_versioned_runpath() {
 # loader's ld.so.conf entries (which follow the /usr/local/cuda symlink to the
 # newest toolkit) can satisfy the lookup from the wrong version and a
 # "does it load" test passes against the wrong runtime.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-toolkit-libs, on LoaderCheck); the text above is its specification.
 gpu_tuned_verify_toolkit_libs() {
-    if [[ -z "${GPU_TUNED_TOOLKIT_LIB_DIR:-}" ]]; then
-        echo "ERROR: gpu_tuned_verify_toolkit_libs: no toolkit loaded (call gpu_tuned_load_toolkit first)." >&2
-        return 1
-    fi
-    local f line name path real rc=0
-    for f in "$@"; do
-        while IFS= read -r line; do
-            # ldd lines are "<tab>name => path (addr)"; awk also trims the tab.
-            name="$(awk '{ print $1 }' <<< "${line}")"
-            path="$(awk '{ for (i = 1; i <= NF; i++) if ($i == "=>") { print $(i + 1); exit } }' <<< "${line}")"
-            [[ "${path}" == /* ]] || continue
-            real="$(readlink -f "${path}")"
-            if [[ "${name}" =~ ^lib(cudart|cublas|cublasLt)\.so ]] && [[ "${real}" != "${CUDA_HOME}"/* ]]; then
-                echo "ERROR: $(basename "${f}"): ${name} resolves to ${real}, not under ${CUDA_HOME}." >&2
-                rc=1
-            elif [[ "${real}" == /usr/local/cuda* && "${real}" != "${CUDA_HOME}"/* ]]; then
-                echo "ERROR: $(basename "${f}"): ${name} resolves to ${real}, a different CUDA tree than ${CUDA_HOME}." >&2
-                rc=1
-            fi
-        done < <(LD_LIBRARY_PATH="${GPU_TUNED_TOOLKIT_LIB_DIR}" ldd "${f}" 2>/dev/null || true)
-    done
-    return "${rc}"
+    _gpu_tuned_py verify-toolkit-libs "${CUDA_HOME:-}" "${GPU_TUNED_TOOLKIT_LIB_DIR:-}" "$@"
 }
 
 # gpu_tuned_load_repo_env <file> — sources a repo's tuned/repo.env, which holds
