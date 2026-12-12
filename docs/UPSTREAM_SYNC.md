@@ -134,8 +134,10 @@ request required on it; date is the quarantine commit's): sqlite (2026-10-21; it
 `tuned-builds`, not the mirror), llama.cpp, ollama, flash-attention, flashinfer, hermes-agent,
 NeMo-Agent-Toolkit, pytorch, flash-attention-vllm (all 2026-10-22 UTC), vllm (2026-10-30; its
 default had been switched to `tuned-builds` with no `current`, and was moved back because a sync
-without `--branch` targets the GitHub default, and `tuned-builds` has no pull-request requirement).
-Not migrated: cuvs, raft, faiss (default `main`), nccl (`master`), open-webui (`main`); their default
+without `--branch` targets the GitHub default, and `tuned-builds` has no pull-request requirement),
+cuvs (2026-12-11, the first run of `migrate_fork_to_current.py`; no rule files to move, so `current`
+is the mirror plus the README notice; old `main` kept, contained in `upstream_mirror`).
+Not migrated: raft, faiss (default `main`), nccl (`master`), open-webui (`main`); their default
 branches had no agent rule files at default-loaded paths on 2026-10-30. A clone's old default needs `git remote set-head origin -a`. Verified 2026-10-21 on sqlite (empirical): with that protection on, `git push --force` and
 `--delete` on `upstream_mirror` and a force push to `tuned-builds` were rejected (GH006), and
 `upstream-sync.sh sync-default` still fast-forwarded the mirror via `gh repo sync` (99774ca002 ->
