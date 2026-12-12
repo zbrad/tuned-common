@@ -25,6 +25,9 @@ Commands (the bash function each serves):
                                              "<id>\t<cuda-ver>\t<cuda-home>" per toolkit
     toolkit-env <data-dir> <variant> <id>    gpu_tuned_load_toolkit, the files' keys as
                                              shell-quoted KEY=value lines for eval
+    jobs                                     gpu_tuned_jobs
+    assert-platform <uname-m> [<variant>]    gpu_tuned_assert_platform
+    assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -32,15 +35,18 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 from collections.abc import Callable
 from logging import getLogger
 from pathlib import Path
+from platform import system
 from shlex import quote
 from sys import stderr as sys_stderr
 from sys import stdin as sys_stdin
 from sys import stdout as sys_stdout
 from typing import TextIO
 
+from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
+from tuned_common.host_platform import HostPlatform
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
@@ -85,6 +91,14 @@ class ShellCommands:
             ),
             "toolkit-list": ("gpu_tuned_load_toolkit", 1, 1, self.toolkit_list),
             "toolkit-env": ("gpu_tuned_load_toolkit", 3, 3, self.toolkit_env),
+            "jobs": ("gpu_tuned_jobs", 0, 0, self.jobs),
+            "assert-platform": (
+                "gpu_tuned_assert_platform",
+                1,
+                2,
+                self.assert_platform,
+            ),
+            "assert-host-os": ("gpu_tuned_assert_host_os", 1, 2, self.assert_host_os),
         }
 
     @classmethod
@@ -201,6 +215,45 @@ class ShellCommands:
             raise _Refused(str(error), end="") from None
         for key, value in values.items():
             self._print(f"{key}={quote(value)}")
+
+    def jobs(self, args: list[str]) -> None:
+        """The default parallel job count (BuildJobs.default, nproc as GNU counts)."""
+        try:
+            self._print(str(BuildJobs.default()))
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+
+    def assert_platform(self, args: list[str]) -> None:
+        """Refuse a host whose uname -m is not <expected>."""
+        expected, variant = args[0], self._variant(args)
+        actual = HostPlatform.machine()
+        if actual != expected:
+            raise _Refused(
+                f"expected platform '{expected}' for variant '{variant}', but uname -m "
+                f"reports '{actual}'"
+            )
+
+    def assert_host_os(self, args: list[str]) -> None:
+        """Refuse a host whose OS is not <expected> (WSL is linux, deliberately)."""
+        expected, variant = args[0], self._variant(args)
+        actual = HostPlatform.os_name()
+        if actual != expected:
+            message = (
+                f"variant '{variant}' declares GPU_TUNED_HOST_OS='{expected}', but "
+                f"this host is '{actual}' (uname -s: {system()})."
+            )
+            if expected == "windows":
+                message += (
+                    "\n       A windows variant is built through "
+                    "windows/tuned-common.ps1, not these bash scripts. Building it "
+                    "here would emit an ELF labelled as Windows."
+                )
+            raise _Refused(message, end="")
+
+    @staticmethod
+    def _variant(args: list[str]) -> str:
+        """The variant label of a host check, "<unset>" as in bash when not given."""
+        return args[1] if len(args) > 1 and args[1] else "<unset>"
 
     def _print(self, text: str) -> None:
         """One line of the command's answer on stdout."""

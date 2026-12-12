@@ -56,13 +56,9 @@ gpu_tuned_resolve_cuda_home() {
 # loudly if this host's CPU architecture doesn't match, rather than
 # letting a mismatched build silently produce a wrong-architecture
 # artifact that only surfaces as a confusing failure several steps later.
+# Python since 2026-12-12: tuned_common.shell_commands (assert-platform); the text above is its specification.
 gpu_tuned_assert_platform() {
-    local expected="$1" variant="${2:-<unset>}"
-    if [[ "$(uname -m)" != "${expected}" ]]; then
-        echo "ERROR: gpu_tuned_assert_platform: expected platform '${expected}' for" \
-             "variant '${variant}', but uname -m reports '$(uname -m)'." >&2
-        return 1
-    fi
+    _gpu_tuned_py assert-platform "${1:-}" "${2:-}"
 }
 
 # gpu_tuned_assert_host_os <expected-os> <variant-label> — the OS counterpart of
@@ -76,24 +72,9 @@ gpu_tuned_assert_platform() {
 # ordinary Linux ELF: libcuda.so.1 resolves by SONAME, from /usr/lib/wsl/lib
 # under WSL and from the driver package on bare Linux, so the artifact is the
 # same one and must not be labelled differently. There is no separate wsl value.
+# Python since 2026-12-12: tuned_common.shell_commands (assert-host-os); the text above is its specification.
 gpu_tuned_assert_host_os() {
-    local expected="$1" variant="${2:-<unset>}" actual uname_s
-    uname_s="$(uname -s)"
-    case "${uname_s}" in
-        Linux*) actual=linux ;;
-        MINGW* | MSYS* | CYGWIN*) actual=windows ;;
-        Darwin*) actual=darwin ;;
-        *) actual="${uname_s}" ;;
-    esac
-    if [[ "${actual}" != "${expected}" ]]; then
-        echo "ERROR: gpu_tuned_assert_host_os: variant '${variant}' declares" \
-             "GPU_TUNED_HOST_OS='${expected}', but this host is '${actual}' (uname -s: ${uname_s})." >&2
-        if [[ "${expected}" == windows ]]; then
-            echo "       A windows variant is built through windows/tuned-common.ps1, not these" \
-                 "bash scripts. Building it here would emit an ELF labelled as Windows." >&2
-        fi
-        return 1
-    fi
+    _gpu_tuned_py assert-host-os "${1:-}" "${2:-}"
 }
 
 # gpu_tuned_assert_compute_cap <expected-compute-cap> <hw-label> — fail
@@ -2267,17 +2248,9 @@ gpu_tuned_build_local_version() {
 # fan-out is not at the very maximum (20 cores -> 17, 12 -> 7, 8 -> 5, 4 -> 2, 3 or fewer -> 1).
 # The prime is a house preference, not a technical requirement. Callers keep their own override:
 #   JOBS="${MAX_JOBS:-$(gpu_tuned_jobs)}". GPU_TUNED_NPROC replaces nproc (for tests).
+# Python since 2026-12-12: tuned_common.shell_commands (jobs; nproc counted as GNU nproc does); the text above is its specification.
 gpu_tuned_jobs() {
-    local n d
-    n=$(( ${GPU_TUNED_NPROC:-$(nproc)} - 2 ))
-    (( n >= 2 )) || { echo 1; return 0; }
-    for (( ; n > 2; n-- )); do
-        for (( d = 2; d * d <= n; d++ )); do
-            (( n % d == 0 )) && continue 2
-        done
-        break
-    done
-    echo "${n}"
+    _gpu_tuned_py jobs
 }
 
 # gpu_tuned_ninja_timing <ninja-log> <offset-bytes> <out-tsv> [<strip-prefix>] -- per-target build

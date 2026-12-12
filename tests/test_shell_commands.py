@@ -369,3 +369,84 @@ def test_toolkit_env_shell_code_in_file_is_refused_before_eval(
     result = run("toolkit-env", str(toolkits), "gb10", "cu133")
     assert (result.rc, result.out) == (1, "")
     assert "not a plain KEY=" in result.err
+
+
+def test_jobs_prints_largest_prime_below_nproc_minus_two(
+    run: RunFn, monkeypatch: MonkeyPatch
+) -> None:
+    """GPU_TUNED_NPROC=20 gives 17, as gpu_tuned_jobs did."""
+    monkeypatch.setenv("GPU_TUNED_NPROC", "20")
+    result = run("jobs")
+    assert (result.rc, result.out, result.err) == (0, "17\n", "")
+
+
+def test_jobs_bad_override_is_refused(run: RunFn, monkeypatch: MonkeyPatch) -> None:
+    """A non-integer GPU_TUNED_NPROC: rc 1, nothing on stdout."""
+    monkeypatch.setenv("GPU_TUNED_NPROC", "abc")
+    result = run("jobs")
+    assert (result.rc, result.out) == (1, "")
+    assert result.err.startswith("ERROR: gpu_tuned_jobs: GPU_TUNED_NPROC=")
+
+
+@fixture
+def arm_linux(monkeypatch: MonkeyPatch) -> None:
+    """This host is aarch64 Linux, whatever it really is."""
+    monkeypatch.setattr(
+        "tuned_common.host_platform.HostPlatform.machine", lambda: "aarch64"
+    )
+    monkeypatch.setattr(
+        "tuned_common.host_platform.HostPlatform.os_name", lambda: "linux"
+    )
+    monkeypatch.setattr("tuned_common.shell_commands.system", lambda: "Linux")
+
+
+def test_assert_platform_matching_host_is_silent(run: RunFn, arm_linux: None) -> None:
+    """The host's own uname -m passes with no output."""
+    result = run("assert-platform", "aarch64", "gb10")
+    assert (result.rc, result.out, result.err) == (0, "", "")
+
+
+def test_assert_platform_other_platform_is_refused(run: RunFn, arm_linux: None) -> None:
+    """Bash's message, naming expected and actual."""
+    result = run("assert-platform", "x86_64", "rtx40")
+    assert (result.rc, result.out) == (1, "")
+    assert result.err == (
+        "ERROR: gpu_tuned_assert_platform: expected platform 'x86_64' for variant "
+        "'rtx40', but uname -m reports 'aarch64'.\n"
+    )
+
+
+def test_assert_platform_without_variant_says_unset(
+    run: RunFn, arm_linux: None
+) -> None:
+    """No variant label reads as <unset>, as in bash."""
+    assert "variant '<unset>'" in run("assert-platform", "x86_64").err
+
+
+def test_assert_host_os_matching_host_is_silent(run: RunFn, arm_linux: None) -> None:
+    """linux on Linux passes with no output."""
+    result = run("assert-host-os", "linux", "gb10")
+    assert (result.rc, result.out, result.err) == (0, "", "")
+
+
+def test_assert_host_os_windows_variant_is_refused_naming_powershell(
+    run: RunFn, arm_linux: None
+) -> None:
+    """A windows variant on Linux: both of bash's lines, the loader named."""
+    result = run("assert-host-os", "windows", "rtx50-win")
+    assert (result.rc, result.out) == (1, "")
+    assert result.err == (
+        "ERROR: gpu_tuned_assert_host_os: variant 'rtx50-win' declares "
+        "GPU_TUNED_HOST_OS='windows', but this host is 'linux' (uname -s: Linux).\n"
+        "       A windows variant is built through windows/tuned-common.ps1, not these "
+        "bash scripts. Building it here would emit an ELF labelled as Windows.\n"
+    )
+
+
+def test_assert_host_os_other_os_is_refused_without_windows_note(
+    run: RunFn, arm_linux: None
+) -> None:
+    """Only a windows variant gets the PowerShell line."""
+    result = run("assert-host-os", "darwin", "x")
+    assert result.rc == 1
+    assert "tuned-common.ps1" not in result.err
