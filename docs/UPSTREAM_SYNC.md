@@ -140,8 +140,11 @@ is the mirror plus the README notice; old `main` kept, contained in `upstream_mi
 (2026-12-11; `AGENTS.md` moved to `rules_advisory/agent_guidance.md`; its working branch is
 `ipc-builds`, which the tool does not protect, so it was protected by hand the same way;
 old `main` kept), raft (2026-12-11; nothing to move; old `main` kept).
-Not migrated: faiss (default `main`), nccl (`master`), open-webui (`main`); their default
-branches had no agent rule files at default-loaded paths on 2026-10-30. A clone's old default needs `git remote set-head origin -a`. Verified 2026-10-21 on sqlite (empirical): with that protection on, `git push --force` and
+Also 2026-12-11: faiss (upstream had since added `AGENTS.md` and
+`.agents/skills/faiss-contributing/SKILL.md`, both moved to `rules_advisory/` unchanged),
+nccl (old default `master`) and open-webui (GitHub retargeted its 3 open dependabot PRs
+to `current`); old defaults kept, each contained in `upstream_mirror`. Every fork on the
+z1 list is now migrated. A clone's old default needs `git remote set-head origin -a`. Verified 2026-10-21 on sqlite (empirical): with that protection on, `git push --force` and
 `--delete` on `upstream_mirror` and a force push to `tuned-builds` were rejected (GH006), and
 `upstream-sync.sh sync-default` still fast-forwarded the mirror via `gh repo sync` (99774ca002 ->
 ac429ff804). Verified 2026-10-22 on sqlite (empirical): updating the protected `current` by pull request works.
