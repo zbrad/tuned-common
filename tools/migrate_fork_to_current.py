@@ -341,6 +341,7 @@ class MigrateForkToCurrent:
             if added is None:
                 raise _Refused(f"cannot add a worktree for {CURRENT}")
             fork = ForkRepo(worktree, self.gh)
+            sys.stdout.flush()  # our lines before the quarantine tool's
             rc = fork.quarantine(
                 self.tool,
                 "--apply",
