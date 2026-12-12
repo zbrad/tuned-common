@@ -15,8 +15,7 @@ Names only: it never opens, cats or greps the contents of a rule file (git ls-fi
 Counted: tracked files plus untracked-but-not-ignored ones in the working tree (those load too), and, for
 the fleet, the tree of origin's default branch (what a fresh clone gets).
 
-Python port of the bash tool (2026-12-03), so it also runs on Windows without Git Bash;
-tools/rule_file_scan.sh is now a wrapper around this file.
+Python port of the bash tool (2026-12-03), so it also runs on Windows without Git Bash.
 """
 
 import sys

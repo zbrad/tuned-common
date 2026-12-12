@@ -1,7 +1,6 @@
 """Tests for agent_rule_paths.AgentRulePaths and rule_file_scan.RuleFileScan.
 
-tests/test_rule_file_scan.sh covers the command line through the bash wrapper;
-these cover the Python pieces directly, so they also run on Windows.
+They run the tool's classes directly, so they also run on Windows.
 """
 
 import subprocess
@@ -89,3 +88,80 @@ def test_here_is_silent_for_a_non_fork(
     _git(fork, "remote", "remove", "upstream")
     assert RuleFileScan(paths).here(fork) == 0
     assert capsys.readouterr().out == ""
+
+
+@pytest.fixture
+def clean_fork(tmp_path: Path) -> Path:
+    """A fork with a tracked file that is not a rule file."""
+    repo = tmp_path / "clean"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    _git(repo, "remote", "add", "upstream", str(tmp_path / "none.git"))
+    (repo / "f").write_text("x", encoding="utf-8")
+    _git(repo, "add", "f")
+    return repo
+
+
+def test_here_is_silent_for_a_clean_fork(
+    clean_fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A fork with no loadable rule files prints nothing."""
+    assert RuleFileScan(paths).here(clean_fork) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_here_is_silent_outside_a_repo(
+    tmp_path: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory that is not in any git repo prints nothing."""
+    assert RuleFileScan(paths).here(tmp_path) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_here_never_prints_file_contents(
+    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only names are printed: no line is a rule file's text."""
+    RuleFileScan(paths).here(fork)
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    assert not {"a", "b", "c"} & set(lines)
+
+
+def test_fleet_lists_forks_with_files_and_returns_one(
+    fork: Path,
+    clean_fork: Path,
+    tmp_path: Path,
+    paths: AgentRulePaths,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A root holding a fork with files exits 1 and lists both forks."""
+    assert RuleFileScan(paths).fleet([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FILES  proj " in out and "ok     clean " in out
+
+
+def test_fleet_quiet_hides_clean_forks(
+    fork: Path,
+    clean_fork: Path,
+    tmp_path: Path,
+    paths: AgentRulePaths,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--quiet prints only the forks that have files."""
+    assert RuleFileScan(paths).fleet(["--quiet", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "proj" in out and "clean" not in out
+
+
+def test_fleet_returns_zero_for_clean_roots(
+    clean_fork: Path, tmp_path: Path, paths: AgentRulePaths
+) -> None:
+    """A root whose forks are all clean exits 0."""
+    assert RuleFileScan(paths).fleet([str(tmp_path)]) == 0
+
+
+def test_main_without_a_mode_prints_usage_and_returns_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No --here or --fleet: usage text and exit 1."""
+    assert RuleFileScan.main([]) == 1
+    assert "--fleet" in capsys.readouterr().out
