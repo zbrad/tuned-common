@@ -1672,49 +1672,9 @@ gpu_tuned_publish_ready() {
 # different repo, either of which silently shadows/misdirects a real
 # build. Does not check pyvenv.cfg's `command=` key -- `uv venv` doesn't
 # write one, only `python3 -m venv` does.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-venv, on VenvCheck); the text above is its specification.
 gpu_tuned_verify_venv() {
-    local venv_dir="$1" repo_root="$2"
-    local pip_shebang
-    pip_shebang="$(head -1 "${venv_dir}/bin/pip" 2>/dev/null | sed -n 's/^#!//p')"
-    if [[ -z "${pip_shebang}" || "${pip_shebang}" != "${venv_dir}"/* ]]; then
-        echo "ERROR: gpu_tuned_verify_venv: ${venv_dir}/bin/pip's shebang ('${pip_shebang:-<unreadable>}') does not resolve inside ${venv_dir} -- this venv looks copied from another repo. Delete and rebuild: rm -rf ${venv_dir}" >&2
-        return 1
-    fi
-
-    # <pkg>.egg-info at repo root is a normal, expected artifact -- both
-    # `pip install -e .` and `python3 -m build` (re)write one as part of
-    # every build in this fleet, which is why it's gitignored everywhere.
-    # Its mere presence isn't a problem; only STALE content is: if it's
-    # left over from an install into some other/since-deleted venv, its
-    # version can silently shadow the real one for anything resolving
-    # importlib.metadata from repo_root's cwd. Compare against what's
-    # actually installed in *this* venv and fail only on a mismatch.
-    local egg_dir pkg_name egg_version installed_version
-    for egg_dir in "${repo_root}"/*.egg-info; do
-        [[ -d "${egg_dir}" ]] || continue
-        pkg_name="$(basename "${egg_dir}" .egg-info)"
-        # `|| true`: pip show exits 1 for a package not installed yet (a fresh venv), and a missing
-        # PKG-INFO fails sed; both mean "nothing to compare" (empty is handled below), but under
-        # set -e + pipefail the failed assignment would abort the caller instead.
-        egg_version="$(sed -n 's/^Version: //p' "${egg_dir}/PKG-INFO" 2>/dev/null | head -1 || true)"
-        installed_version="$("${venv_dir}/bin/pip" show "${pkg_name}" 2>/dev/null | sed -n 's/^Version: //p' || true)"
-        if [[ -n "${egg_version}" && -n "${installed_version}" && "${egg_version}" != "${installed_version}" ]]; then
-            echo "ERROR: gpu_tuned_verify_venv: ${egg_dir}/PKG-INFO's Version (${egg_version}) does not match ${venv_dir}'s installed ${pkg_name} (${installed_version}) -- stale metadata, likely left over from a different/deleted venv. Delete it: rm -rf ${egg_dir}" >&2
-            return 1
-        fi
-    done
-
-    local cmake_cache cached_home
-    while IFS= read -r cmake_cache; do
-        cached_home="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "${cmake_cache}")"
-        if [[ -n "${cached_home}" && "${cached_home}" != "${repo_root}" ]]; then
-            echo "ERROR: gpu_tuned_verify_venv: ${cmake_cache}'s CMAKE_HOME_DIRECTORY (${cached_home}) does not match this repo (${repo_root}) -- this build/ dir looks copied from another repo. Delete it: rm -rf ${repo_root}/build" >&2
-            return 1
-        fi
-    # _deps: a FetchContent sub-build's cache names its own directory as the home directory, which is correct.
-    done < <(find "${repo_root}/build" -name 'CMakeCache.txt' -not -path '*/_deps/*' 2>/dev/null || true)
-
-    return 0
+    _gpu_tuned_py verify-venv "$1" "$2"
 }
 
 # gpu_tuned_audit_pinned <pip-cmd> <pkg>=<expected-local-tag> [...] —
@@ -1733,22 +1693,9 @@ gpu_tuned_verify_venv() {
 # Confirmed the hard way: flashinfer's build.sh died silently, mid-audit,
 # on exactly this the first time it ran flashinfer-cubin (correctly, not
 # installed) through gpu_tuned_audit_stray below.
+# Python since 2026-12-12: tuned_common.shell_commands (audit-pinned, on VenvCheck); the text above is its specification.
 gpu_tuned_audit_pinned() {
-    local pip_cmd="$1"
-    shift
-    local spec pkg tag installed
-    for spec in "$@"; do
-        pkg="${spec%%=*}"
-        tag="${spec#*=}"
-        installed="$(${pip_cmd} show "${pkg}" 2>/dev/null | sed -n 's/^Version: //p' || true)"
-        if [[ -z "${installed}" ]]; then
-            echo "  ${pkg}: not installed"
-        elif [[ "${installed}" != *"${tag}"* ]]; then
-            echo "WARNING: gpu_tuned_audit_pinned: ${pkg} ${installed} does not carry expected tag '${tag}' -- a non-tuned build may have silently replaced it." >&2
-        else
-            echo "  ${pkg}: ${installed} (OK)"
-        fi
-    done
+    _gpu_tuned_py audit-pinned "$1" "${@:2}"
 }
 
 # gpu_tuned_audit_stray <pip-cmd> <pkg> [...] — WARNs (not fatal) if any of
@@ -1756,17 +1703,9 @@ gpu_tuned_audit_pinned() {
 # trouble just by being present, not because of a version conflict, but
 # because they aren't part of this fleet's actual dependency chain and can
 # trip an unrelated runtime version check (see: flashinfer-cubin).
+# Python since 2026-12-12: tuned_common.shell_commands (audit-stray, on VenvCheck); the text above is its specification.
 gpu_tuned_audit_stray() {
-    local pip_cmd="$1"
-    shift
-    local pkg installed
-    for pkg in "$@"; do
-        installed="$(${pip_cmd} show "${pkg}" 2>/dev/null | sed -n 's/^Version: //p' || true)"
-        if [[ -n "${installed}" ]]; then
-            echo "WARNING: gpu_tuned_audit_stray: ${pkg} ${installed} is installed but isn't part of this fleet's dependency chain -- consider: ${pip_cmd} uninstall ${pkg}" >&2
-        fi
-    done
-    return 0
+    _gpu_tuned_py audit-stray "$1" "${@:2}"
 }
 
 # gpu_tuned_valid_variant <variant> -- succeeds for a well-formed variant name:

@@ -35,6 +35,9 @@ Commands (the bash function each serves):
     audit-report-reqs <report.json> <wheel>  gpu_tuned_audit_deps, what to audit
     audit-freeze-reqs <freeze.txt>           gpu_tuned_audit_venv, what to audit
     audit-verdict <audit.json> <allow-file>  _gpu_tuned_pip_audit_verdict
+    verify-venv <venv-dir> <repo-root>       gpu_tuned_verify_venv
+    audit-pinned <pip-cmd> [<pkg>=<tag>...]  gpu_tuned_audit_pinned
+    audit-stray <pip-cmd> [<pkg>...]         gpu_tuned_audit_stray
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -60,6 +63,7 @@ from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
+from tuned_common.venv_check import OUT, Lines, VenvCheck
 
 logger = getLogger(__name__)
 
@@ -146,6 +150,9 @@ class ShellCommands:
                 2,
                 self.audit_verdict,
             ),
+            "verify-venv": ("gpu_tuned_verify_venv", 2, 2, self.verify_venv),
+            "audit-pinned": ("gpu_tuned_audit_pinned", 1, _ANY, self.audit_pinned),
+            "audit-stray": ("gpu_tuned_audit_stray", 1, _ANY, self.audit_stray),
         }
 
     @classmethod
@@ -378,6 +385,27 @@ class ShellCommands:
         self._write_lines(self._stdout, lines)
         if not passed:
             raise _Refused("")
+
+    def verify_venv(self, args: list[str]) -> None:
+        """Refuse a venv or build/ copied from another checkout, or stale egg-info."""
+        problem = VenvCheck.verify(args[0], args[1])
+        if problem is not None:
+            raise _Refused(problem, end="")
+
+    def audit_pinned(self, args: list[str]) -> None:
+        """Each package's installed version; a missing tuned tag is a warning."""
+        self._say(VenvCheck.pinned(args[0], args[1:]))
+
+    def audit_stray(self, args: list[str]) -> None:
+        """A warning for each named package that is installed."""
+        self._say(VenvCheck.stray(args[0], args[1:]))
+
+    def _say(self, lines: Lines) -> None:
+        """Each (stream, text) line, flushed, so stdout and stderr keep their order."""
+        for stream_name, text in lines:
+            stream = self._stdout if stream_name == OUT else self._stderr
+            stream.write(f"{text}\n")
+            stream.flush()
 
     @staticmethod
     def _write_lines(stream: TextIO, lines: list[str]) -> None:
