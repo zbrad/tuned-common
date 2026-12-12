@@ -84,7 +84,7 @@ class ReleaseLabel:
         if _VERSION_RE.match(version) is None or version == "0":
             raise ValueError(
                 f"upstream version {version!r} must be 1-4 dot-separated canonical "
-                f"integers, and not 0 alone"
+                f"integers (e.g. 1.0.0), and not 0 alone"
             )
         return f"v{version}-{suffix}"
 

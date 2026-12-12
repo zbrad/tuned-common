@@ -2036,6 +2036,26 @@ gpu_tuned_local_version_dated() {
     echo "${vlabel}.cu${cuda}.${date}.${seq}"
 }
 
+# --- Python delegates (moving tuned-common.sh onto python/tuned_common, 2026-12-11) ------------------------------
+# A ported gpu_tuned_* function keeps its name, arguments, stdout and exit code; its body is one _gpu_tuned_py call,
+# which runs tuned_common.shell_commands from the package beside this file: tuned/common-py/ in a consumer (vendored
+# by tuned-common's tools/vendor.py) or python/ in a tuned-common checkout. Missing package or python3 is a loud
+# failure, never a fallback. The directory is resolved once, when this file is sourced.
+_GPU_TUNED_LIB_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+
+_gpu_tuned_py() {
+    local caller="${FUNCNAME[1]:-_gpu_tuned_py}" pkg="" dir
+    for dir in "${_GPU_TUNED_LIB_DIR}/common-py" "${_GPU_TUNED_LIB_DIR}/python"; do
+        if [[ -f "${dir}/tuned_common/shell_commands.py" ]]; then pkg="${dir}"; break; fi
+    done
+    if [[ -z "${pkg}" ]]; then
+        echo "ERROR: ${caller}: the tuned_common package is not beside ${_GPU_TUNED_LIB_DIR} (common-py/ or python/); vendor it with tuned-common's tools/vendor.py sync." >&2
+        return 1
+    fi
+    command -v python3 >/dev/null || { echo "ERROR: ${caller}: python3 is required." >&2; return 1; }
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from tuned_common.shell_commands import ShellCommands; sys.exit(ShellCommands.main(sys.argv[1:]))' "${pkg}" "$@"
+}
+
 # The SemVer native tag (gpu_tuned_native_semver_tag). Groups: 1 X.Y.Z, 2-4 X Y Z, 5 "-dev.<n>", 6 n, 7 metadata,
 # 8 date, 9 seq, 10 variant, 12 cuda tag.
 _GPU_TUNED_SEMVER_TAG_RE='^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(-dev\.(0|[1-9][0-9]*))?\+(([1-9][0-9]{7})\.(0|[1-9][0-9]*)\.([a-z][a-z0-9]*(-[a-z0-9]+)*)\.(cu[0-9]+))$'
@@ -2048,35 +2068,9 @@ _GPU_TUNED_SEMVER_TAG_RE='^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(
 # "tuning" marker a bare digit match would also hit a CUDA segment or setuptools_scm's
 # g<sha>. An impossible calendar date or a zero-padded sequence is not a label. Never
 # fails (callers run under pipefail).
+# Python since 2026-12-11: tuned_common.shell_commands (date-label); the text above is its specification.
 gpu_tuned_date_label() {
-    local v="${1:-}" label=""
-    if [[ "${v}" =~ \.cu[0-9]+\.([1-9][0-9]{7})(\.(0|[1-9][0-9]*))?$ ]]; then
-        label="${BASH_REMATCH[1]}"
-        local wseq="${BASH_REMATCH[3]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
-        gpu_tuned_valid_date "${label}" || label=""
-        # ".0" is the first build and reads as the bare date (also the older, bare spelling).
-        [ -z "${label}" ] || [ -z "${wseq}" ] || [ "${wseq}" = 0 ] || label="${label}.${wseq}"
-    elif [[ "${v}" =~ ^v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-[a-z][a-z0-9]*(-[a-z0-9]+)*-cu[0-9]+$ ]]; then
-        # native release tag v0.<date>.<seq>-<variant>-cu<cuda>; seq 0 is the bare date
-        label="${BASH_REMATCH[1]}"
-        local seq="${BASH_REMATCH[2]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
-        gpu_tuned_valid_date "${label}" || label=""
-        [ -z "${label}" ] || [ "${seq}" = 0 ] || label="${label}.${seq}"
-    elif [[ "${v}" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3}-([1-9][0-9]{7})\.(0|[1-9][0-9]*)-[a-z][a-z0-9]*(-[a-z0-9]+)*-cu[0-9]+$ ]]; then
-        # native release tag v<upstream-version>-<date>.<seq>-<variant>-cu<cuda> (2026-11-13)
-        label="${BASH_REMATCH[4]}"
-        local vseq="${BASH_REMATCH[5]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
-        gpu_tuned_valid_date "${label}" || label=""
-        [ -z "${label}" ] || [ "${vseq}" = 0 ] || label="${label}.${vseq}"
-    elif [[ "${v}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then
-        # native SemVer tag v<X.Y.Z>[-dev.<build>]+<date>.<seq>.<variant>.cu<cuda> (gpu_tuned_native_semver_tag)
-        label="${BASH_REMATCH[8]}"
-        local sseq="${BASH_REMATCH[9]}"   # saved first: gpu_tuned_valid_date's own regex overwrites BASH_REMATCH
-        gpu_tuned_valid_date "${label}" || label=""
-        [ -z "${label}" ] || [ "${sseq}" = 0 ] || label="${label}.${sseq}"
-    fi
-    [ -z "${label}" ] || printf '%s\n' "${label}"
-    return 0
+    _gpu_tuned_py date-label "${1:-}"
 }
 
 # gpu_tuned_native_tag_version <tag> -- the upstream version a native release tag names:
@@ -2102,25 +2096,9 @@ gpu_tuned_native_tag_version() {
 # (0 for a bare date), as a wheel version does too (user decision 2026-10-16). gpu_tuned_date_label reads the tag back.
 # A hyphenated variant stays hyphenated here -- v0.20261105.0-rtx50-win-cu134 -- because "-" is only a field
 # separator in a tag and the reader anchors on the trailing "-cu<digits>". Unlike a wheel label, which is dotted.
+# Python since 2026-12-11: tuned_common.shell_commands (native-tag); the text above is its specification.
 gpu_tuned_native_tag() {
-    local variant="${1:-}" cuda_tag="${2:-}" label="${3:-}" version="${4:-}" date seq
-    date="${label%%.*}"
-    seq="$(gpu_tuned_label_seq "${label}")"
-    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda_tag}" =~ ^cu[0-9]+$ ]] \
-        || ! gpu_tuned_valid_date "${date}" || [[ ! "${seq}" =~ ^(0|[1-9][0-9]*)$ ]] \
-        || [[ "${label}" != "${date}" && ( "${seq}" = 0 || "${label}" != "${date}.${seq}" ) ]]; then
-        echo "ERROR: gpu_tuned_native_tag: need <variant> <cuNNN> <YYYYMMDD[.seq]> [<upstream-version>], got '${variant}' '${cuda_tag}' '${label}' '${version}'." >&2
-        return 1
-    fi
-    if [[ -z "${version}" ]]; then
-        printf 'v0.%s.%s-%s-%s\n' "${date}" "${seq}" "${variant}" "${cuda_tag}"
-        return 0
-    fi
-    if [[ ! "${version}" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3}$ || "${version}" == 0 ]]; then
-        echo "ERROR: gpu_tuned_native_tag: upstream version '${version}' must be 1-4 dot-separated canonical integers (e.g. 1.0.0), and not 0 alone." >&2
-        return 1
-    fi
-    printf 'v%s-%s.%s-%s-%s\n' "${version}" "${date}" "${seq}" "${variant}" "${cuda_tag}"
+    _gpu_tuned_py native-tag "${1:-}" "${2:-}" "${3:-}" "${4:-}"
 }
 
 # gpu_tuned_native_tag_fields <tag> -- one parser for every dated native tag form. Prints one line,
@@ -2261,17 +2239,9 @@ gpu_tuned_head_date() {
 # Tags are read with `git ls-remote`, not `gh release list` (which pages at 30 and needs auth);
 # a GitHub release is a git tag, so it is listed. Fails if the remote cannot be read: a silent
 # fallback to local tags could hand out a sequence that is already published.
+# Python since 2026-12-11: tuned_common.shell_commands (taken-date-labels); the text above is its specification.
 gpu_tuned_taken_date_labels() {
-    local dir="${1:-.}" remote="${2:-origin}" remote_tags local_tags t
-    if ! remote_tags="$(git -C "${dir}" ls-remote --tags "${remote}" 2>/dev/null)"; then
-        echo "ERROR: gpu_tuned_taken_date_labels: cannot read tags from remote '${remote}' in ${dir}, so an unused sequence cannot be chosen. Check the network, or choose it yourself with GPU_TUNED_LABEL_SEQ=<n>." >&2
-        return 1
-    fi
-    local_tags="$(git -C "${dir}" tag --list)"
-    {
-        printf '%s\n' "${remote_tags}" | awk '{print $2}' | sed 's#^refs/tags/##; s#\^{}$##'
-        printf '%s\n' "${local_tags}"
-    } | sort -u | while IFS= read -r t; do gpu_tuned_date_label "${t}"; done | sort -u
+    _gpu_tuned_py taken-date-labels "${1:-.}" "${2:-origin}"
 }
 
 # gpu_tuned_next_seq <YYYYMMDD> -- reads the taken labels on stdin and prints the LOWEST
@@ -2279,19 +2249,9 @@ gpu_tuned_taken_date_labels() {
 # Lowest-unused, not highest-plus-one, so a gap is filled and the answer does not depend on
 # order. The sequence is per date across the repo (a second build that day gets .1 even for a
 # different CUDA tag), which keeps one integer per build date.
+# Python since 2026-12-11: tuned_common.shell_commands (next-seq); the text above is its specification.
 gpu_tuned_next_seq() {
-    local date="${1:-}" taken label n=0
-    if ! gpu_tuned_valid_date "${date}"; then
-        echo "ERROR: gpu_tuned_next_seq: '${date}' is not a valid YYYYMMDD date." >&2
-        return 1
-    fi
-    taken="$(cat)"
-    while :; do
-        if [ "${n}" = 0 ]; then label="${date}"; else label="${date}.${n}"; fi
-        grep -qxF -- "${label}" <<< "${taken}" || break
-        n=$((n + 1))
-    done
-    printf '%s\n' "${n}"
+    _gpu_tuned_py next-seq "${1:-}"
 }
 
 # gpu_tuned_label_seq <label> -- the sequence integer of a "<YYYYMMDD>[.<seq>]" label
@@ -2308,20 +2268,9 @@ gpu_tuned_label_seq() {
 # GPU_TUNED_LABEL_SEQ=<n> skips the lookup and uses n (a canonical integer): for dev builds
 # that will never be published (seq 0, no network) and for an offline override. Fails loudly,
 # never guesses, if the remote cannot be read and no override is given.
+# Python since 2026-12-11: tuned_common.shell_commands (allocate-date-label); the text above is its specification.
 gpu_tuned_allocate_date_label() {
-    local dir="${1:-.}" remote="${2:-origin}" date seq taken
-    date="$(gpu_tuned_head_date "${dir}")" || return 1
-    if [ -n "${GPU_TUNED_LABEL_SEQ:-}" ]; then
-        if [[ ! "${GPU_TUNED_LABEL_SEQ}" =~ ^(0|[1-9][0-9]*)$ ]]; then
-            echo "ERROR: gpu_tuned_allocate_date_label: GPU_TUNED_LABEL_SEQ='${GPU_TUNED_LABEL_SEQ}' must be a canonical integer (0 = first build of the day, no leading zeros)." >&2
-            return 1
-        fi
-        seq="${GPU_TUNED_LABEL_SEQ}"
-    else
-        taken="$(gpu_tuned_taken_date_labels "${dir}" "${remote}")" || return 1
-        seq="$(printf '%s\n' "${taken}" | gpu_tuned_next_seq "${date}")" || return 1
-    fi
-    if [ "${seq}" = 0 ]; then printf '%s\n' "${date}"; else printf '%s.%s\n' "${date}" "${seq}"; fi
+    _gpu_tuned_py allocate-date-label "${1:-.}" "${2:-origin}"
 }
 
 # gpu_tuned_build_local_version <variant> [dir] [remote] -- the complete tuned local-version
