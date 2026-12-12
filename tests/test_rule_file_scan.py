@@ -14,7 +14,7 @@ from rule_file_scan import RuleFileScan
 
 @pytest.fixture
 def paths() -> AgentRulePaths:
-    """The real definition from tools/agent_rule_paths.sh."""
+    """The real definition from tools/agent_rule_paths.py."""
     return AgentRulePaths.load()
 
 
@@ -50,14 +50,6 @@ def test_is_loadable_skips_other_files_and_homes(
 ) -> None:
     """Ordinary files and files already under the quarantine homes do not count."""
     assert not paths.is_loadable(path)
-
-
-def test_load_rejects_a_file_without_the_settings(tmp_path: Path) -> None:
-    """A source without both assignments is a programming error."""
-    source = tmp_path / "agent_rule_paths.sh"
-    source.write_text("GPU_TUNED_AGENT_RULE_RE='x'\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="GPU_TUNED_AGENT_RULE_HOMES"):
-        AgentRulePaths.load(source)
 
 
 def _git(repo: Path, *args: str) -> None:

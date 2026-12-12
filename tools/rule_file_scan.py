@@ -1,6 +1,6 @@
 """tools/rule_file_scan.py --here [DIR] | --fleet [ROOT...] [--quiet]
 
-Finds upstream agent rule files (CLAUDE.md, AGENTS.md, .cursor/, ... see agent_rule_paths.sh) sitting at
+Finds upstream agent rule files (CLAUDE.md, AGENTS.md, .cursor/, ... see agent_rule_paths.py) sitting at
 default-loaded paths in a FORK (a repo with an `upstream` remote), outside rules_advisory/ and rules_local/.
 Names only: it never opens, cats or greps the contents of a rule file (git ls-files / git ls-tree).
 
