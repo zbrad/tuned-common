@@ -138,8 +138,9 @@ without `--branch` targets the GitHub default, and `tuned-builds` has no pull-re
 cuvs (2026-12-11, the first run of `migrate_fork_to_current.py`; no rule files to move, so `current`
 is the mirror plus the README notice; old `main` kept, contained in `upstream_mirror`), pyzmq
 (2026-12-11; `AGENTS.md` moved to `rules_advisory/agent_guidance.md`; its working branch is
-`ipc-builds`, which the tool does not protect; old `main` kept).
-Not migrated: raft, faiss (default `main`), nccl (`master`), open-webui (`main`); their default
+`ipc-builds`, which the tool does not protect, so it was protected by hand the same way;
+old `main` kept), raft (2026-12-11; nothing to move; old `main` kept).
+Not migrated: faiss (default `main`), nccl (`master`), open-webui (`main`); their default
 branches had no agent rule files at default-loaded paths on 2026-10-30. A clone's old default needs `git remote set-head origin -a`. Verified 2026-10-21 on sqlite (empirical): with that protection on, `git push --force` and
 `--delete` on `upstream_mirror` and a force push to `tuned-builds` were rejected (GH006), and
 `upstream-sync.sh sync-default` still fast-forwarded the mirror via `gh repo sync` (99774ca002 ->
