@@ -1,7 +1,7 @@
 # Syncing a tuned fork with its upstream
 
 How a tuned fork moves to a newer upstream point, and the tool that automates the safe
-parts: `tools/upstream-sync.sh`. The reasoning comes from
+parts: `tools/upstream_sync.py` (a Python port of `upstream-sync.sh`, 2026-12-11). The reasoning comes from
 [upstream-vs-tuned-versions.json](upstream-vs-tuned-versions.json) (how each upstream tags
 and versions, a snapshot) and the real `plan` runs recorded below.
 
@@ -73,7 +73,7 @@ Do this on the repo's owner node (tracked changes are made only there; see your 
 ownership list). Replace `<repo>` and the options with the repo's row above.
 
 ```bash
-T=~/gh/tuned-common/tools/upstream-sync.sh
+T="python3 $HOME/gh/tuned-common/tools/upstream_sync.py"
 
 # 1. Look first. Fetches the default branch and the stable tags, changes nothing else.
 $T plan --repo ~/gh/<repo> --fetch [--default-branch master] [--tag-re REGEX]
@@ -151,7 +151,7 @@ z1 list is now migrated. A clone's old default needs `git remote set-head origin
 ac429ff804). Verified 2026-10-22 on sqlite (empirical): updating the protected `current` by pull request works.
 Reproduce, from a scratch worktree so the main checkout is not switched:
 `git branch current-next origin/current; git worktree add <dir> current-next;`
-`upstream-sync.sh merge --repo <dir> --branch current-next --pin <upstream_mirror sha> --default-branch <upstream default> --apply`
+`upstream_sync.py merge --repo <dir> --branch current-next --pin <upstream_mirror sha> --default-branch <upstream default> --apply`
 (local only, 2-parent merge), `git push origin current-next`, `gh pr create --base current --head current-next`,
 `gh api -X PUT repos/<fork>/pulls/<n>/merge -f merge_method=merge` (required approvals is 0; admins are bound
 by the PR requirement but may merge their own PR). Result: `current` got a 2-parent merge commit

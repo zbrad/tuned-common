@@ -124,7 +124,7 @@ class MigrateForkToCurrent:
             return refused.rc
         print(
             f"== done (nothing else pushed). Next: sync {MIRROR} with "
-            f"'upstream-sync.sh sync-default', update {CURRENT} by pull request."
+            f"'upstream_sync.py sync-default', update {CURRENT} by pull request."
         )
         return 0
 

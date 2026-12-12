@@ -2,7 +2,7 @@
 
 Port of tuned-common.sh: gpu_tuned_public_repo_url and the
 `sed 's#^https://github.com/##'` its callers apply, as a value type parsed once:
-upstream-sync.sh and migrate_fork_to_current.py name repos to gh this way.
+upstream_sync.py and migrate_fork_to_current.py name repos to gh this way.
 """
 
 import re

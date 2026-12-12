@@ -3,7 +3,7 @@
 upstream-sync.sh and migrate-fork-to-current.sh each found upstream's default branch,
 checked that GitHub's parent of the fork is the `upstream` remote, and located the
 dotfiles quarantine tool, in identical bash. ForkRepo holds that once for their
-Python ports (migrate_fork_to_current.py so far).
+Python ports, migrate_fork_to_current.py and upstream_sync.py.
 """
 
 import logging
@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # dotfiles' implementation, run directly: the .sh beside it is a Linux-only shim.
 QUARANTINE_TOOL = Path("common") / "quarantine_instructions.py"
 # The README's first lines on a fork: why upstream's agent rule files moved. The marker
-# keeps it idempotent; upstream-sync.sh writes the same text (ensure_fork_notice).
+# keeps it idempotent. The text is upstream-sync.sh's, byte for byte (2026-12-11).
 FORK_NOTICE_MARK = "<!-- fork-notice -->"
 FORK_NOTICE = (
     f"{FORK_NOTICE_MARK}\n"

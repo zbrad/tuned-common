@@ -1,8 +1,8 @@
 """Git queries for one repository, shared by the tuned_common modules and tools.
 
 Every git call in the package goes through GitRepo, so the tools ported from bash
-(vendor, tuned_compliance, and upstream-sync when it is ported) reuse one runner instead of each
-growing its own subprocess wrapper.
+(vendor, tuned_compliance, migrate_fork_to_current, upstream_sync) reuse one runner
+instead of each growing its own subprocess wrapper.
 """
 
 import logging

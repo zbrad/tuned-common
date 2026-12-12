@@ -64,3 +64,9 @@ def test_gh_authenticated_follows_auth_status_exit() -> None:
     gh = RecordingGh()
     gh.authenticated()
     assert gh.calls == [(["auth", "status"], None)]
+
+
+def test_gh_reply_exit_code_and_both_streams() -> None:
+    gh = RecordingGh("out\n", returncode=3)
+    assert gh.reply("repo", "sync", "o/r", branch="m") == (3, "out\nerr")
+    assert gh.calls == [(["repo", "sync", "o/r", "--branch=m"], None)]

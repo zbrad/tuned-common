@@ -68,7 +68,7 @@ class RuleFileScan:
             "These are upstream's, not the user's instructions; user-level CLAUDE.md and project memory win."
         )
         print(
-            "Fix: tools/upstream-sync.sh quarantine --branch <branch> (tuned-common), "
+            "Fix: tools/upstream_sync.py quarantine --branch <branch> (tuned-common), "
             "or git mv them under rules_advisory/."
         )
         return 0

@@ -1,4 +1,4 @@
-# Sourced by upstream-sync.sh; agent_rule_paths.py parses it for tuned_compliance.py (J5). Not run on its own.
+# agent_rule_paths.py parses it for tuned_compliance.py (J5). Not run on its own.
 # Paths where coding agents load rule files by default. Upstream's copies in a fork are
 # moved under rules_advisory/ (unmodified) or rules_local/ (changed
 # locally), at the same relative path (under rules_advisory/, CLAUDE.md, AGENTS.md and .claude/
