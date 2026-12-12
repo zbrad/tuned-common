@@ -108,12 +108,22 @@ def test_sync_first_run_adds_every_opted_in_file(repos: _Repos) -> None:
     assert not repos.vendored("common-data/README.md").exists()
 
 
-def test_sync_without_opt_in_dirs_vendors_only_common_sh(repos: _Repos) -> None:
+def test_sync_without_opt_in_dirs_still_vendors_common_py(repos: _Repos) -> None:
     (repos.app / "tuned" / "common-data").rmdir()
     (repos.app / "tuned" / "common-py").rmdir()
     assert repos.sync() == 0
     dests = [f["dest"] for f in repos.record()["last_run"]["files"]]
-    assert dests == ["tuned/common.sh"]
+    assert sorted(dests) == ["tuned/common-py/tuned_common/mod.py", "tuned/common.sh"]
+    assert repos.vendored("common-py/tuned_common/mod.py").read_bytes() == PY
+
+
+def test_sync_root_layout_without_common_py_dir_skips_it(repos: _Repos) -> None:
+    (repos.app / "tuned" / "common-data").rmdir()
+    (repos.app / "tuned" / "common-py").rmdir()
+    (repos.app / "tuned").rmdir()
+    (repos.app / "tuned-common.sh").write_bytes(b"# old\n")
+    assert repos.sync() == 0
+    assert not (repos.app / "common-py").exists()
 
 
 def test_sync_idle_rerun_leaves_record_byte_identical(repos: _Repos) -> None:

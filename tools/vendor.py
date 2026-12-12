@@ -15,12 +15,15 @@ tuned-common.sh at its root, and the same names sit beside it):
     tuned-common.sh               -> tuned/common.sh                       always
     devices/*.conf, toolkits/*.env,
     constraints/*.txt             -> tuned/common-data/<same path>          if that dir exists
-    python/tuned_common/*.py      -> tuned/common-py/tuned_common/<name>    if that dir exists
+    python/tuned_common/*.py      -> tuned/common-py/tuned_common/<name>    always (tuned/ layout)
 
-A consumer opts in to a directory by creating it. The record is tuned/vendor.json:
-the tuned-common commit last synced (the merge base for the next sync) and what the last
-run did to each file. It has no timestamp, so a sync that changes nothing leaves it
-byte-identical; commit it with the sync. Beside it, tuned/vendor.md is the same record for
+A consumer opts in to common-data by creating it; common-py is always vendored into a
+tuned/ directory, since the shell library is moving onto that package (2026-12-11). A
+root-layout repo opts in to common-py the same way, by creating the directory.
+
+The record is tuned/vendor.json: the tuned-common commit last synced (the merge base
+for the next sync) and what the last run did to each file. It has no timestamp, so a
+sync that changes nothing leaves it byte-identical; commit it with the sync. Beside it, tuned/vendor.md is the same record for
 people: written from vendor.json on every sync (render rewrites it without syncing), never
 edited by hand, and check fails if it does not match vendor.json.
 
@@ -98,6 +101,11 @@ class _Unit:
     dest: Path
     prefix: str
     pattern: re.Pattern[str]
+    always: bool = False
+
+    def wanted(self) -> bool:
+        """Whether to vendor this unit: always, or because the consumer created <dest>."""
+        return self.always or self.dest.is_dir()
 
 
 class _Layout:
@@ -128,7 +136,7 @@ class _Layout:
         self.legacy_sha = self.legacy[1]
         self.units = [
             _Unit(base / "common-data", "", DATA_RE),
-            _Unit(base / "common-py", "python/", PY_RE),
+            _Unit(base / "common-py", "python/", PY_RE, always=base != repo),
         ]
 
     def rel(self, path: Path) -> str:
@@ -326,7 +334,7 @@ class Vendor:
                 self.source.resolve(base)
             self._vendor_one(SHELL_SOURCE, self.layout.shell, target, base)
             for unit in self.layout.units:
-                if unit.dest.is_dir():
+                if unit.wanted():
                     self._sync_unit(unit, target, base)
         except _Abort as abort:
             message = str(abort)

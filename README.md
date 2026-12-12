@@ -20,13 +20,13 @@ tuned-common checkout, writes these, all tracked in git:
   the next sync) and what the last sync did to each file.
 - `tuned/vendor.md` — the same record for people (the files the last sync
   changed), generated from `vendor.json`; never edit it by hand.
-- `tuned/common-data/` and `tuned/common-py/`, only if the repo has created
-  that directory (see below).
+- `tuned/common-py/`, always: the `python/tuned_common` package.
+- `tuned/common-data/`, only if the repo has created that directory (see below).
 
 First-time setup, from a tuned-common checkout (Linux or Windows):
 
 ```bash
-mkdir -p <repo>/tuned                        # and tuned/common-data, tuned/common-py to opt in
+mkdir -p <repo>/tuned                        # and tuned/common-data to opt in
 python3 tools/vendor.py --repo <repo> sync   # then commit what it wrote
 ```
 
@@ -121,8 +121,8 @@ It is tracked (a release must be reproducible) and may only add repo-specific ke
 to change the hardware, toolkit or `CUDA_*` values the shared files set is a loud, all-at-once error.
 
 A consumer vendors these by creating `tuned/common-data/` and running `tools/vendor.py sync`;
-without that directory the sync only touches `common.sh`. Likewise `tuned/common-py/` receives
-the `python/tuned_common` package, for the Python build tools. The sync merges each file, keeps
+without that directory the sync leaves it alone. `tuned/common-py/` always receives the
+`python/tuned_common` package (since 2026-12-11; the shell library is moving onto it). The sync merges each file, keeps
 local files upstream lacks, and removes a file upstream dropped only when the local copy is
 unedited.
 
