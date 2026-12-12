@@ -1944,19 +1944,9 @@ gpu_tuned_tuned_so_name() {
 # code", rc 2 (with a message) if it cannot tell (no such file, no cuobjdump, not an ELF). cuobjdump is
 # ${CUDA_HOME}/bin/cuobjdump when CUDA_HOME is set, else the one on PATH. A check that cannot run is a failure
 # for the callers, not a "no".
+# Python since 2026-12-12: tuned_common.shell_commands (so-has-device-code, on SonameGate); the text above is its specification.
 gpu_tuned_so_has_device_code() {
-    local f="${1:-}" co out
-    [ -f "${f}" ] || { echo "ERROR: gpu_tuned_so_has_device_code: no such file: ${f}" >&2; return 2; }
-    co="${CUDA_HOME:+${CUDA_HOME}/bin/}cuobjdump"
-    command -v "${co}" >/dev/null 2>&1 || { echo "ERROR: gpu_tuned_so_has_device_code: cuobjdump not found (set CUDA_HOME); cannot classify ${f}." >&2; return 2; }
-    out="$({ "${co}" --list-elf "${f}"; "${co}" --list-ptx "${f}"; } 2>&1 || true)"
-    # Here-strings, not printf | grep -q: grep -q exits at the first match, and under pipefail the printf that is
-    # still writing a long listing takes SIGPIPE (141), which read as "not classified" (hit 2026-11-15 on a
-    # 376-line libggml-cuda listing, about 1 run in 10).
-    if grep -qE '^(ELF|PTX) file +[0-9]+:' <<< "${out}"; then return 0; fi
-    if grep -q 'does not contain device code' <<< "${out}"; then return 1; fi
-    echo "ERROR: gpu_tuned_so_has_device_code: cuobjdump could not classify ${f}: $(printf '%s' "${out}" | head -1)" >&2
-    return 2
+    _gpu_tuned_py so-has-device-code "${CUDA_HOME:-}" "${1:-}"
 }
 
 # gpu_tuned_so_mark_for <elf> <variant> <toolkit> -- prints the mark a shared object must carry (docs/ARCHITECTURE.md
@@ -1965,25 +1955,9 @@ gpu_tuned_so_has_device_code() {
 # 2026-10-17), else "-<toolkit>". <variant> is e.g. gb10, <toolkit> e.g. cu133. A NEEDED name is judged by its
 # final form, so for a stage that is not renamed yet use gpu_tuned_axes_manifest, which resolves the dependencies
 # within the manifest. rc 1 on a bad argument or when it cannot be classified.
+# Python since 2026-12-12: tuned_common.shell_commands (so-mark-for, on SonameGate); the text above is its specification.
 gpu_tuned_so_mark_for() {
-    local f="${1:-}" variant="${2:-}" tk="${3:-}" rc d
-    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${tk}" =~ ^cu[0-9]+$ ]]; then
-        echo "ERROR: gpu_tuned_so_mark_for: need <elf> <variant> <cuNNN>, got '${variant}' '${tk}'." >&2
-        return 1
-    fi
-    if gpu_tuned_so_has_device_code "${f}"; then rc=0; else rc=$?; fi
-    case "${rc}" in
-        0) printf -- '-%s-%s\n' "${variant}" "${tk}"; return 0 ;;
-        1) ;;
-        *) return 1 ;;
-    esac
-    while IFS= read -r d; do
-        if [[ "${d}" =~ ^lib.+-${variant}-${tk}\.so(\.[0-9]+)*$ ]]; then
-            printf -- '-%s-%s\n' "${variant}" "${tk}"
-            return 0
-        fi
-    done < <(patchelf --print-needed "${f}" 2>/dev/null)
-    printf -- '-%s\n' "${tk}"
+    _gpu_tuned_py so-mark-for "${CUDA_HOME:-}" "${1:-}" "${2:-}" "${3:-}"
 }
 
 # gpu_tuned_axes_manifest <stage-dir> <variant> <toolkit> <out-manifest> <name>... -- write a rename manifest for
@@ -2031,36 +2005,10 @@ gpu_tuned_axes_manifest() {
 # CONTENTS require, in its file name and in its SONAME: "-<variant>-<toolkit>" with device code or when it NEEDs a
 # library carrying the variant, "-<toolkit>" otherwise (and then it must not carry the variant). Prints every violation, returns 1 if any, and
 # also when a library cannot be classified (a check that cannot run is a failure).
+# Python since 2026-12-12: tuned_common.shell_commands (verify-so-axes, on SonameGate); the text above is its specification.
 gpu_tuned_verify_so_axes() {
-    local stage="${1:-}" variant="${2:-}" tk="${3:-}" sysman="${4:--}" keep="${5:-}" f n soname mark base bad=0
-    declare -A sysnames=()
-    [ -d "${stage}" ] || { echo "ERROR: gpu_tuned_verify_so_axes: no such stage directory: ${stage}" >&2; return 1; }
-    if [ "${sysman}" != "-" ]; then
-        [ -f "${sysman}" ] || { echo "ERROR: gpu_tuned_verify_so_axes: no such system manifest: ${sysman}" >&2; return 1; }
-        while IFS= read -r n; do [ -n "${n}" ] && sysnames["${n}"]=1; done < "${sysman}"
-    fi
-    for f in "${stage}"/*; do
-        [ -f "${f}" ] && [ ! -L "${f}" ] || continue
-        n="$(basename "${f}")"
-        [[ "${n}" =~ ^lib.+\.so(\.[0-9]+)*$ ]] || continue
-        patchelf --print-needed "${f}" >/dev/null 2>&1 || continue                    # not an ELF
-        [ -z "${sysnames[${n}]:-}" ] || continue
-        if [ -n "${keep}" ] && [[ "${n}" =~ ${keep} ]]; then continue; fi
-        if ! mark="$(gpu_tuned_so_mark_for "${f}" "${variant}" "${tk}")"; then
-            echo "VIOLATION: ${n} cannot be classified, so its name cannot be checked." >&2; bad=1; continue
-        fi
-        [[ "${n}" =~ ^(lib.+)\.so(\.[0-9]+)*$ ]]; base="${BASH_REMATCH[1]}"
-        if [[ "${base}" != *"${mark}" ]]; then
-            echo "VIOLATION: ${n} must end in '${mark}' before .so ($([ "${mark}" = "-${tk}" ] && echo 'no device code: toolkit only' || echo 'it has device code: variant and toolkit'))." >&2; bad=1
-        elif [[ "${mark}" == "-${tk}" && "${base}" == *"-${variant}-${tk}" ]]; then
-            echo "VIOLATION: ${n} has no device code, so it must not carry the variant (expected '${mark}')." >&2; bad=1
-        fi
-        soname="$(patchelf --print-soname "${f}" 2>/dev/null || true)"
-        if [ -n "${soname}" ] && [[ ! "${soname}" =~ ^lib.+${mark}\.so(\.[0-9]+)*$ ]]; then
-            echo "VIOLATION: ${n} has SONAME '${soname}', which does not end in '${mark}' before .so." >&2; bad=1
-        fi
-    done
-    return "${bad}"
+    # The stage's files are globbed here, so they come in the order bash sorts them (the locale's).
+    _gpu_tuned_py verify-so-axes "${CUDA_HOME:-}" "${1:-}" "${2:-}" "${3:-}" "${4:--}" "${5:-}" "${1:-}"/*
 }
 
 # gpu_tuned_rename_sonames <stage-dir> <manifest> [keep-regex] -- give the shared objects that
@@ -2368,48 +2316,11 @@ gpu_tuned_rename_package() {
 # of slipping through. It also checks closure: every DT_NEEDED of every ELF must be a file in the
 # stage or match [assume-present-regex] (glibc, the driver, the CUDA toolkit...), and a needed name
 # carrying the mark must exist in the stage. Prints every violation, returns 1 if any.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-unique-sonames, on SonameGate); the text above is its specification.
 gpu_tuned_verify_unique_sonames() {
-    local stage="${1:-}" sysman="${2:--}" keep="${3:-}" assume="${4:-}" markre="${5:-${GPU_TUNED_SO_MARK_RE:-}}" f n soname d bad=0
-    # the acceptable mark(s), as an ERE; default is the generic GPU_TUNED_SO_MARK. For the axis names of
-    # F1 pass e.g. '-(gb10-)?cu133' (and use gpu_tuned_verify_so_axes for the exact device-code check).
-    [ -n "${markre}" ] || markre="$(printf '%s' "${GPU_TUNED_SO_MARK}" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
-    declare -A sysnames=()
-    if [ ! -d "${stage}" ]; then echo "ERROR: gpu_tuned_verify_unique_sonames: no such stage directory: ${stage}" >&2; return 1; fi
-    if [ "${sysman}" != "-" ]; then
-        [ -f "${sysman}" ] || { echo "ERROR: gpu_tuned_verify_unique_sonames: no such system manifest: ${sysman}" >&2; return 1; }
-        while IFS= read -r n; do [ -n "${n}" ] && sysnames["${n}"]=1; done < "${sysman}"
-    fi
-    for f in "${stage}"/*; do
-        [ -f "${f}" ] && [ ! -L "${f}" ] || continue
-        patchelf --print-needed "${f}" >/dev/null 2>&1 || continue            # not an ELF
-        n="$(basename "${f}")"
-        if [[ "${n}" =~ ^lib.+\.so(\.[0-9]+)*$ ]]; then
-            soname="$(patchelf --print-soname "${f}" 2>/dev/null || true)"
-            if [ -n "${sysnames[${n}]:-}" ]; then
-                :                                                             # bundled system library, recorded
-            elif [ -n "${keep}" ] && [[ "${n}" =~ ${keep} ]]; then
-                :                                                             # kept on purpose
-            elif [[ "${n}" =~ (${markre})\.so ]]; then
-                if [ -n "${soname}" ] && [[ ! "${soname}" =~ (${markre})\.so ]]; then
-                    echo "VIOLATION: ${n} is renamed but its SONAME is '${soname}'." >&2; bad=1
-                fi
-            else
-                echo "VIOLATION: ${n} is not tuned, not kept and not a recorded system library: it would ship under a shared identity (SONAME '${soname:-none}')." >&2; bad=1
-            fi
-        fi
-        while IFS= read -r d; do
-            [ -n "${d}" ] || continue
-            if [ -e "${stage}/${d}" ]; then continue; fi
-            if [[ "${d}" =~ (${markre})\.so ]]; then
-                echo "VIOLATION: ${n} needs ${d}, which is not in the stage." >&2; bad=1
-            elif [ -n "${assume}" ] && [[ "${d}" =~ ${assume} ]]; then
-                continue
-            else
-                echo "VIOLATION: ${n} needs ${d}, which is neither in the stage nor assumed present on the target." >&2; bad=1
-            fi
-        done < <(patchelf --print-needed "${f}" 2>/dev/null)
-    done
-    return "${bad}"
+    # The stage's files are globbed here, so they come in the order bash sorts them (the locale's).
+    _gpu_tuned_py verify-unique-sonames "${1:-}" "${2:--}" "${3:-}" "${4:-}" "${5:-${GPU_TUNED_SO_MARK_RE:-}}" \
+        "${GPU_TUNED_SO_MARK}" "${1:-}"/*
 }
 
 # gpu_tuned_check_main_current [repo-dir] -- fails loudly if the tuning counter

@@ -52,6 +52,13 @@ Commands (the bash function each serves):
     assert-versioned-runpath [<so>...]       gpu_tuned_assert_versioned_runpath
     verify-toolkit-libs <cuda-home> <toolkit-lib-dir> [<elf>...]
                                              gpu_tuned_verify_toolkit_libs
+    so-has-device-code <cuda-home> <elf>     gpu_tuned_so_has_device_code
+    so-mark-for <cuda-home> <elf> <variant> <toolkit>
+                                             gpu_tuned_so_mark_for
+    verify-so-axes <cuda-home> <stage> <variant> <toolkit> <manifest> <keep> [<file>...]
+                                             gpu_tuned_verify_so_axes
+    verify-unique-sonames <stage> <manifest> <keep> <assume> <mark-re> <so-mark>
+        [<file>...]                          gpu_tuned_verify_unique_sonames
     publish-release <pwd> <allow-counter> <prerelease> <target> <repo> <tag> <title>
         <notes> [<asset>...]                 gpu_tuned_publish_release
     publish-ready <pwd> <allow-counter> <target> <marker>
@@ -80,6 +87,7 @@ from tuned_common.host_platform import HostPlatform
 from tuned_common.gh_cli import GhCli
 from tuned_common.loader_check import LoaderCheck
 from tuned_common.native_tag import NativeTag
+from tuned_common.soname_gate import SonameGate
 from tuned_common.release_gates import ReleaseGates
 from tuned_common.release_publish import ReleasePublish
 from tuned_common.release_repo import ReleaseRepo
@@ -230,6 +238,25 @@ class ShellCommands:
                 2,
                 _ANY,
                 self.verify_toolkit_libs,
+            ),
+            "so-has-device-code": (
+                "gpu_tuned_so_has_device_code",
+                2,
+                2,
+                self.so_has_device_code,
+            ),
+            "so-mark-for": ("gpu_tuned_so_mark_for", 4, 4, self.so_mark_for),
+            "verify-so-axes": (
+                "gpu_tuned_verify_so_axes",
+                6,
+                _ANY,
+                self.verify_so_axes,
+            ),
+            "verify-unique-sonames": (
+                "gpu_tuned_verify_unique_sonames",
+                6,
+                _ANY,
+                self.verify_unique_sonames,
             ),
         }
 
@@ -577,6 +604,37 @@ class ShellCommands:
             failed = failed or bool(errors)
         if failed:
             raise _Refused("")
+
+    def so_has_device_code(self, args: list[str]) -> None:
+        """rc 0 with device code, 1 without, 2 (with the ERROR) when it cannot tell."""
+        code, message = SonameGate(args[0]).has_device_code(args[1])
+        if message is not None:
+            self._say([(ERR, message)])
+        if code:
+            raise _Refused("", rc=code)
+
+    def so_mark_for(self, args: list[str]) -> None:
+        """Print the mark a shared object must carry; rc 1 when it cannot be told."""
+        cuda_home, path, variant, toolkit = args
+        mark, said = SonameGate(cuda_home).mark_for(path, variant, toolkit)
+        self._say([(OUT if out else ERR, text) for out, text in said])
+        if not mark:
+            raise _Refused("")
+        self._print(mark)
+
+    def verify_so_axes(self, args: list[str]) -> None:
+        """The F1 gate over a stage's files, given in the shell's glob order."""
+        cuda_home, stage, variant, toolkit, manifest, keep = args[:6]
+        gate = SonameGate(cuda_home)
+        target = [variant, toolkit, manifest]
+        self._verdict(*gate.verify_axes(stage, args[6:], target, keep))
+
+    def verify_unique_sonames(self, args: list[str]) -> None:
+        """The unique-identity gate over a stage's files, in the glob order."""
+        stage, manifest, keep, assume, mark_re, so_mark = args[:6]
+        mark_re = mark_re or SonameGate.default_mark_re(so_mark)
+        patterns = [keep, assume, mark_re]
+        self._verdict(*SonameGate.verify_unique(stage, args[6:], manifest, patterns))
 
     def _publisher(self, pwd: str, allow: str) -> ReleasePublish:
         """A ReleasePublish whose lines go to this command's streams, flushed."""
