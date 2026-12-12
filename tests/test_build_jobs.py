@@ -86,3 +86,13 @@ def test_default_non_integer_override_is_refused(
     monkeypatch.setenv("GPU_TUNED_NPROC", value)
     with raises(ValueError, match="GPU_TUNED_NPROC"):
         BuildJobs.default()
+
+
+def test_nproc_before_python_313_reads_the_affinity_mask(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """Python 3.12 has no os.process_cpu_count: the same affinity count is used."""
+    monkeypatch.setattr("tuned_common.build_jobs.process_cpu_count", None)
+    monkeypatch.setattr("tuned_common.build_jobs.sched_getaffinity", lambda _: {0, 1})
+    monkeypatch.setattr("tuned_common.build_jobs.cpu_count", lambda: 20)
+    assert BuildJobs.nproc({}) == 2

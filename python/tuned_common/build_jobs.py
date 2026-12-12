@@ -11,9 +11,17 @@ OMP_NUM_THREADS and capped by a valid OMP_THREAD_LIMIT. Measured on coreutils 9.
 from logging import getLogger
 from os import cpu_count
 from os import environ
-from os import process_cpu_count
 from re import compile as re_compile
 from typing import Mapping, Optional
+
+try:
+    from os import process_cpu_count
+except ImportError:  # Python 3.12: _cpus() reads the affinity mask itself
+    process_cpu_count = None  # type: ignore[assignment]
+try:
+    from os import sched_getaffinity
+except ImportError:  # not Linux
+    sched_getaffinity = None  # type: ignore[assignment]
 
 logger = getLogger(__name__)
 
@@ -53,7 +61,7 @@ class BuildJobs:
         env = environ if env is None else env
         limit = BuildJobs._omp(env.get("OMP_THREAD_LIMIT", ""))
         threads = BuildJobs._omp(env.get("OMP_NUM_THREADS", ""))
-        count = threads or process_cpu_count() or cpu_count() or 1
+        count = threads or BuildJobs._cpus() or cpu_count() or 1
         return min(count, limit) if limit else count
 
     @staticmethod
@@ -61,3 +69,12 @@ class BuildJobs:
         """An OMP_* thread count as nproc reads it; 0 when it is not a valid one."""
         match = _OMP_RE.match(text)
         return int(match.group(1)) if match is not None else 0
+
+    @staticmethod
+    def _cpus() -> Optional[int]:
+        """os.process_cpu_count(); before Python 3.13, the affinity mask it reads."""
+        if process_cpu_count is not None:
+            return process_cpu_count()
+        if sched_getaffinity is not None:
+            return len(sched_getaffinity(0))
+        return None
