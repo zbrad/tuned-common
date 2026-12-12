@@ -1312,28 +1312,11 @@ gpu_tuned_smoke_wheel() {
     fi
 
     mkdir "${work}/empty"
-    local probe="${work}/probe.out"
-    ( cd "${work}/empty" && env -u PYTHONPATH -u PYTHONHOME "${venv}/bin/python" -I - "${dist}" "${imp}" >"${probe}" 2>"${work}/probe.err" <<'PY'
-import importlib
-import importlib.metadata as md
-import re
-import sys
-
-dist, imp = sys.argv[1:3]
-norm = lambda s: re.sub(r"[-_.]+", "-", s).lower()
-print("dists=" + ",".join(sorted(d.version for d in md.distributions() if norm(d.metadata["Name"] or "") == norm(dist))))
-mod = importlib.import_module(imp)
-print("module_version=" + str(getattr(mod, "__version__", "")))
-print("module_file=" + str(getattr(mod, "__file__", "")))
-if imp == "torch":
-    cuda = mod.cuda
-    print("cuda_available=" + str(cuda.is_available()))
-    print("cuda_version=" + str(mod.version.cuda))
-    if cuda.is_available():
-        print("capability=%d.%d" % cuda.get_device_capability(0))
-        a = mod.arange(16, dtype=mod.float32, device="cuda").reshape(4, 4)
-        print("matmul_ok=" + str(bool(mod.allclose((a @ a).cpu(), a.cpu() @ a.cpu()))))
-PY
+    local probe="${work}/probe.out" probe_py
+    probe_py="$(_gpu_tuned_py_script smoke_probe)" || { rm -rf "${work}"; return 1; }
+    # Python since 2026-12-12: tuned_common/smoke_probe.py (stdlib only), fed on stdin to the clean venv's python
+    # exactly as the heredoc was, so its sys.path is unchanged and the package is never on it.
+    ( cd "${work}/empty" && env -u PYTHONPATH -u PYTHONHOME "${venv}/bin/python" -I - "${dist}" "${imp}" <"${probe_py}" >"${probe}" 2>"${work}/probe.err"
     ) || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         echo "ERROR: ${fn}: loading ${imp} from the clean venv failed (exit ${rc}):" >&2
@@ -1914,15 +1897,27 @@ gpu_tuned_local_version_dated() {
 # failure, never a fallback. The directory is resolved once, when this file is sourced.
 _GPU_TUNED_LIB_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 
-_gpu_tuned_py() {
-    local caller="${FUNCNAME[1]:-_gpu_tuned_py}" pkg="" dir
+# _gpu_tuned_py_pkg <caller> -- prints the directory holding the tuned_common package, or fails loudly.
+_gpu_tuned_py_pkg() {
+    local dir
     for dir in "${_GPU_TUNED_LIB_DIR}/common-py" "${_GPU_TUNED_LIB_DIR}/python"; do
-        if [[ -f "${dir}/tuned_common/shell_commands.py" ]]; then pkg="${dir}"; break; fi
+        if [[ -f "${dir}/tuned_common/shell_commands.py" ]]; then printf '%s\n' "${dir}"; return 0; fi
     done
-    if [[ -z "${pkg}" ]]; then
-        echo "ERROR: ${caller}: the tuned_common package is not beside ${_GPU_TUNED_LIB_DIR} (common-py/ or python/); vendor it with tuned-common's tools/vendor.py sync." >&2
-        return 1
-    fi
+    echo "ERROR: ${1}: the tuned_common package is not beside ${_GPU_TUNED_LIB_DIR} (common-py/ or python/); vendor it with tuned-common's tools/vendor.py sync." >&2
+    return 1
+}
+
+# _gpu_tuned_py_script <name> -- prints the path of tuned_common/<name>.py, a standalone script that another
+# interpreter (a clean venv, a caller's python) reads on stdin, so the package itself is never on its sys.path.
+_gpu_tuned_py_script() {
+    local pkg
+    pkg="$(_gpu_tuned_py_pkg "${FUNCNAME[1]:-_gpu_tuned_py_script}")" || return 1
+    printf '%s\n' "${pkg}/tuned_common/${1}.py"
+}
+
+_gpu_tuned_py() {
+    local caller="${FUNCNAME[1]:-_gpu_tuned_py}" pkg
+    pkg="$(_gpu_tuned_py_pkg "${caller}")" || return 1
     command -v python3 >/dev/null || { echo "ERROR: ${caller}: python3 is required." >&2; return 1; }
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from tuned_common.shell_commands import ShellCommands; sys.exit(ShellCommands.main(sys.argv[1:]))' "${pkg}" "$@"
 }
@@ -3178,16 +3173,10 @@ gpu_tuned_pip_install_requirements() {
 # vendors, so it works in any venv that has pip and supports every specifier pip does; pre-releases count as versions.
 gpu_tuned_spec_allows() {
     local py="${1:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}" spec="${2:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}" ver="${3:?usage: gpu_tuned_spec_allows <python> <requirement-spec> <version>}"
-    "${py}" -W ignore - "${spec}" "${ver}" <<'PY'
-import sys
-from pip._vendor.packaging.requirements import Requirement
-try:
-    req = Requirement(sys.argv[1])
-except Exception as exc:
-    print(f"ERROR: cannot read the requirement spec {sys.argv[1]!r}: {exc}", file=sys.stderr)
-    sys.exit(2)
-sys.exit(0 if req.specifier.contains(sys.argv[2], prereleases=True) else 1)
-PY
+    local script
+    script="$(_gpu_tuned_py_script spec_check)" || return 2
+    # Python since 2026-12-12: tuned_common/spec_check.py, fed on stdin to <python> exactly as the heredoc was.
+    "${py}" -W ignore - "${spec}" "${ver}" <"${script}"
 }
 
 # gpu_tuned_check_pytest <python> -- the pytest that <python> imports satisfies GPU_TUNED_PYTEST_SPEC. Call it after the
