@@ -38,6 +38,10 @@ Commands (the bash function each serves):
     verify-venv <venv-dir> <repo-root>       gpu_tuned_verify_venv
     audit-pinned <pip-cmd> [<pkg>=<tag>...]  gpu_tuned_audit_pinned
     audit-stray <pip-cmd> [<pkg>...]         gpu_tuned_audit_stray
+    native-tag-fields <tag>                  gpu_tuned_native_tag_fields
+    newest-release-tag <variant> <cuNNN> <channel>   (tags on stdin)
+                                             gpu_tuned_newest_release_tag
+    check-release-tag <tag> <allow-counter>  gpu_tuned_check_release_tag
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -59,11 +63,12 @@ from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
+from tuned_common.native_tag import NativeTag
 from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
-from tuned_common.venv_check import OUT, Lines, VenvCheck
+from tuned_common.venv_check import ERR, OUT, Lines, VenvCheck
 
 logger = getLogger(__name__)
 
@@ -153,6 +158,24 @@ class ShellCommands:
             "verify-venv": ("gpu_tuned_verify_venv", 2, 2, self.verify_venv),
             "audit-pinned": ("gpu_tuned_audit_pinned", 1, _ANY, self.audit_pinned),
             "audit-stray": ("gpu_tuned_audit_stray", 1, _ANY, self.audit_stray),
+            "native-tag-fields": (
+                "gpu_tuned_native_tag_fields",
+                1,
+                1,
+                self.native_tag_fields,
+            ),
+            "newest-release-tag": (
+                "gpu_tuned_newest_release_tag",
+                3,
+                3,
+                self.newest_release_tag,
+            ),
+            "check-release-tag": (
+                "gpu_tuned_check_release_tag",
+                2,
+                2,
+                self.check_release_tag,
+            ),
         }
 
     @classmethod
@@ -399,6 +422,37 @@ class ShellCommands:
     def audit_stray(self, args: list[str]) -> None:
         """A warning for each named package that is installed."""
         self._say(VenvCheck.stray(args[0], args[1:]))
+
+    def native_tag_fields(self, args: list[str]) -> None:
+        """The fields line of a dated native tag; rc 1 and silence for anything else."""
+        found = NativeTag.fields(args[0])
+        if found is None:
+            raise _Refused("")
+        self._print(found.line())
+
+    def newest_release_tag(self, args: list[str]) -> None:
+        """The newest tag on stdin for <variant> <cuda> <channel>; rc 1 if none."""
+        try:
+            NativeTag.newest([], *args)
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+        # Lines as bash's `while IFS= read -r` sees them: an unterminated last line is
+        # not read.
+        tags = self._stdin.read().split("\n")[:-1]
+        tag, note = NativeTag.newest(tags, *args)
+        if note is not None:
+            self._say([(ERR, note)])
+        if tag is None:
+            raise _Refused("")
+        self._print(tag)
+
+    def check_release_tag(self, args: list[str]) -> None:
+        """Refuse a release tag without a date label (a warning when allowed)."""
+        ok, message = NativeTag.release_tag_problem(args[0], args[1] == "1")
+        if message:
+            self._say([(ERR, message)])
+        if not ok:
+            raise _Refused("")
 
     def _say(self, lines: Lines) -> None:
         """Each (stream, text) line, flushed, so stdout and stderr keep their order."""

@@ -1156,15 +1156,9 @@ gpu_tuned_check_wheel_label() {
 # an upstream version or a sha never names a release. GPU_TUNED_ALLOW_COUNTER_LABEL=1 also accepts a
 # tag the allocator cannot read (the retired counter and upstream-version forms), for a repo not yet
 # migrated; it says so loudly. Reads the tag text only, so it runs before anything reaches gh.
+# Python since 2026-12-12: tuned_common.shell_commands (check-release-tag, on NativeTag); the text above is its specification.
 gpu_tuned_check_release_tag() {
-    local tag="${1:-}"
-    if [[ -n "$(gpu_tuned_date_label "${tag}")" ]]; then return 0; fi
-    if [[ "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" == 1 ]]; then
-        echo "WARNING: gpu_tuned_check_release_tag: '${tag}' carries no date label (GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda> (native) or <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (wheel)." >&2
-        return 0
-    fi
-    echo "ERROR: gpu_tuned_check_release_tag: release tag '${tag}' carries no date label. Native tags are v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda> or the older v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda> (gpu_tuned_native_tag); wheel tags end <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (docs/ARCHITECTURE.md E2)." >&2
-    return 1
+    _gpu_tuned_py check-release-tag "${1:-}" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}"
 }
 
 # gpu_tuned_verify_resolves_in <dir> <elf> <lib-regex>... -- the smoke-test proof that an extracted
@@ -1204,39 +1198,9 @@ gpu_tuned_verify_resolves_in() {
 # is never preferred over a dated one; with no dated tag it falls back to the first such tag, with a NOTE on stderr,
 # so a consumer keeps working until a dated release exists (ARCHITECTURE.md E7). Prints nothing and returns 1 if no
 # tag matches at all.
+# Python since 2026-12-12: tuned_common.shell_commands (newest-release-tag, on NativeTag); the text above is its specification.
 gpu_tuned_newest_release_tag() {
-    local variant="${1:-}" cuda="${2:-}" channel="${3:-release}" t f key vkey part best="" bestkey="" legacy="" dated=""
-    local ver chan build date seq tvariant tcuda
-    local -a vparts
-    local tags=()
-    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda}" =~ ^cu[0-9]+$ ]] || [[ ! "${channel}" =~ ^(release|dev)$ ]]; then
-        echo "ERROR: gpu_tuned_newest_release_tag: need <variant> <cuNNN> [release|dev], got '${variant}' '${cuda}' '${channel}'." >&2
-        return 1
-    fi
-    while IFS= read -r t; do tags+=("${t}"); done
-    for t in "${tags[@]}"; do
-        if f="$(gpu_tuned_native_tag_fields "${t}")"; then
-            read -r ver chan build date seq tvariant tcuda <<< "${f}"
-            [[ "${tvariant}" == "${variant}" && "${tcuda}" == "${cuda}" ]] || continue
-            dated=1
-            [[ "${channel}" == dev || "${chan}" == release ]] || continue
-            IFS=. read -r -a vparts <<< "${ver}"
-            vkey=""
-            for part in "${vparts[@]}" 0 0 0 0; do vkey+="$(printf '%012d' "${part}")"; done
-            # A release outranks every dev build of the same version core: rank 1 with build 0 vs rank 0.
-            if [[ "${chan}" == release ]]; then build=0; part=1; else part=0; fi
-            key="$(printf '%s %d %012d %s %012d' "${vkey:0:48}" "${part}" "${build}" "${date}" "${seq}")"
-            if [[ -z "${bestkey}" || "${key}" > "${bestkey}" ]]; then best="${t}"; bestkey="${key}"; fi
-        elif [[ -z "${legacy}" && "${t}" =~ ^v[0-9].*-${variant}-${cuda}(-g[0-9a-f]+)?$ ]]; then
-            legacy="${t}"
-        fi
-    done
-    if [[ -n "${best}" ]]; then printf '%s\n' "${best}"; return 0; fi
-    if [[ -n "${legacy}" && -z "${dated}" ]]; then
-        echo "NOTE: no date-label ${variant}-${cuda} release exists; using the older-form tag ${legacy}." >&2
-        printf '%s\n' "${legacy}"; return 0
-    fi
-    return 1
+    _gpu_tuned_py newest-release-tag "${1:-}" "${2:-}" "${3:-release}"
 }
 
 # gpu_tuned_smoke_wheel <wheel> <dist-name> <import-name> [<stamp-section> <stamp-library>]
@@ -1914,22 +1878,9 @@ gpu_tuned_native_tag() {
 #   v1.0.0-20261115.1-gb10-cu134            -> 1.0.0 release - 20261115 1 gb10 cu134    (2026-11-13 form)
 #   v0.20261011.0-gb10-cu134                -> 0 release - 20261011 0 gb10 cu134        (older form, version 0)
 # The two older forms predate channels and read as release builds. An impossible date reads as no tag.
+# Python since 2026-12-12: tuned_common.shell_commands (native-tag-fields, on NativeTag); the text above is its specification.
 gpu_tuned_native_tag_fields() {
-    local t="${1:-}" ver chan="release" build="-" date seq variant cuda
-    if [[ "${t}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then
-        ver="${BASH_REMATCH[1]}"; date="${BASH_REMATCH[8]}"; seq="${BASH_REMATCH[9]}"
-        variant="${BASH_REMATCH[10]}"; cuda="${BASH_REMATCH[12]}"
-        if [[ -n "${BASH_REMATCH[5]}" ]]; then chan="dev"; build="${BASH_REMATCH[6]}"; fi
-    elif [[ "${t}" =~ ^v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-([a-z][a-z0-9]*(-[a-z0-9]+)*)-(cu[0-9]+)$ ]]; then
-        ver=0; date="${BASH_REMATCH[1]}"; seq="${BASH_REMATCH[2]}"; variant="${BASH_REMATCH[3]}"; cuda="${BASH_REMATCH[5]}"
-    elif [[ "${t}" =~ ^v((0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3})-([1-9][0-9]{7})\.(0|[1-9][0-9]*)-([a-z][a-z0-9]*(-[a-z0-9]+)*)-(cu[0-9]+)$ ]]; then
-        ver="${BASH_REMATCH[1]}"; date="${BASH_REMATCH[5]}"; seq="${BASH_REMATCH[6]}"
-        variant="${BASH_REMATCH[7]}"; cuda="${BASH_REMATCH[9]}"
-    else
-        return 1
-    fi
-    gpu_tuned_valid_date "${date}" || return 1
-    printf '%s %s %s %s %s %s %s\n' "${ver}" "${chan}" "${build}" "${date}" "${seq}" "${variant}" "${cuda}"
+    _gpu_tuned_py native-tag-fields "${1:-}"
 }
 
 # gpu_tuned_native_semver_tag <variant> <cuda-tag> <label> <X.Y.Z> [<dev-build>] -- the SemVer release tag of a
