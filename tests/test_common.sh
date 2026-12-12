@@ -537,7 +537,7 @@ if [[ -x /usr/bin/python3.12 && -x /usr/bin/python3.14 ]]; then
       "${pre}; _GPU_TUNED_PY_MIN=3.99.0; PATH='${pyb}'; X=\"\$(gpu_tuned_date_label '0.7.0+gb10.cu134.20261010')\" || exit \$?; echo \"[\${X}]\""
     check "py bridge: no python on PATH at all fails loudly" 1 "Python 3\\.14\\.0 or newer is required.*found: none\\.$" "-" \
       "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}/none'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
-    check "py bridge: the shipped minimum is 3.14.11" 0 "-" "^3\\.14\\.11$" "${pre}; echo \"\${_GPU_TUNED_PY_MIN}\""
+    check "py bridge: the shipped minimum is 3.14.10" 0 "-" "^3\\.14\\.10$" "${pre}; echo \"\${_GPU_TUNED_PY_MIN}\""
     rm -rf "${pyb}"
 else
     skip "py bridge interpreter choice" "needs /usr/bin/python3.12 and /usr/bin/python3.14"

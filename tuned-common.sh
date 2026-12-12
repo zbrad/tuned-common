@@ -1536,8 +1536,9 @@ _gpu_tuned_py_script() {
     printf '%s\n' "${pkg}/tuned_common/${1}.py"
 }
 
-# The oldest Python tuned_common runs on (user, 2026-12-12: "current min is 3.14.11"). Older Pythons get no fallback.
-_GPU_TUNED_PY_MIN="3.14.11"
+# The oldest Python tuned_common runs on: 3.14.10, what the fleet runs (user, 2026-12-12: leave the nodes on 3.14.10
+# for now). Older Pythons get no fallback.
+_GPU_TUNED_PY_MIN="3.14.10"
 
 # _gpu_tuned_py_bin <caller> -- prints the first of python3, python3.15, python3.14 on PATH that is at least
 # _GPU_TUNED_PY_MIN, or fails loudly naming each one it found. Ubuntu 24.04's /usr/bin/python3 is 3.12, so python3
