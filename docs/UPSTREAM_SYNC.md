@@ -126,7 +126,8 @@ Migration per fork: `python3 tools/migrate_fork_to_current.py --repo ~/gh/<repo>
 `--retire-old` to also delete the old mirror branch `main`/`master`). It checks the fork and its
 GitHub parent, builds `upstream_mirror` and `current` (in a scratch worktree), pushes both as new
 branches, sets `current` as the GitHub default, protects it (pull request required), protects
-`upstream_mirror` and `tuned-builds` against force push and deletion (admins included, no PR
+`upstream_mirror` and the working branches (every `tuned-builds*` branch on origin, and the
+checkout's own branch if origin has it) against force push and deletion (admins included, no PR
 requirement, so the mirror's fast-forward sync and our pushes still work), and sets `origin/HEAD`. The old
 branch is deleted only if contained in `upstream_mirror`, no PR is open, and `current` is already
 the GitHub default. Done so far (checked 2026-10-30 with `gh api`: GitHub default `current`, pull

@@ -47,8 +47,8 @@ PROTECT_CURRENT: dict[str, object] = {
     "allow_force_pushes": False,
     "allow_deletions": False,
 }
-# upstream_mirror and tuned-builds: no force push or deletion, admins included, and no
-# pull request requirement, so the mirror's fast-forward sync and our pushes still work.
+# upstream_mirror and the working branches: no force push or deletion, admins included,
+# no pull request requirement, so the mirror's fast-forward sync and our pushes still work.
 PROTECT_NO_FORCE: dict[str, object] = {
     **PROTECT_CURRENT,
     "required_pull_request_reviews": None,
@@ -137,7 +137,7 @@ class MigrateForkToCurrent:
         return self.git.output("rev-parse", ref, short=10) or "(missing)"
 
     def heads_on_origin(self, *names: str) -> set[str]:
-        """Which of the branch <names> origin has."""
+        """Which of the branch <names> origin has; with none, all its branches."""
         listing = self.git.output("ls-remote", "origin", *names, heads=True) or ""
         return {
             line.split()[1].removeprefix("refs/heads/")
@@ -299,10 +299,7 @@ class MigrateForkToCurrent:
             f"{repo_path}/branches/{CURRENT}/protection", "PUT", PROTECT_CURRENT, ".url"
         )
         self.note(f"protected: {url}")
-        for branch in (MIRROR, "tuned-builds"):
-            if not self.heads_on_origin(branch):
-                self.note(f"origin has no {branch}; not protected")
-                continue
+        for branch in [MIRROR, *self.working_branches()]:
             url = self.github_write(
                 f"{repo_path}/branches/{branch}/protection",
                 "PUT",
@@ -316,6 +313,23 @@ class MigrateForkToCurrent:
             or self.git.output("remote", "set-head", "origin", "--auto") is None
         ):
             self.note("WARNING: could not refresh origin/HEAD; git remote set-head -a")
+
+    def working_branches(self) -> list[str]:
+        """Origin's branches that get no-force/no-delete protection beside the mirror.
+
+        Every tuned-builds* branch (nccl keeps one per toolkit), and the checkout's own
+        branch when origin has it (pyzmq works on ipc-builds). Never the old default,
+        which --retire-old may delete, nor current, which has its own protection.
+        """
+        heads = self.heads_on_origin()
+        wanted = {b for b in heads if b.startswith("tuned-builds")}
+        checked_out = self.git.current_branch()
+        if checked_out in heads:
+            wanted.add(checked_out)
+        wanted -= {self.db, CURRENT, MIRROR}
+        if not wanted:
+            self.note("origin has no working branch (tuned-builds*); none protected")
+        return sorted(wanted)
 
     def github_write(
         self, path: str, method: str, payload: dict[str, object], jq: str

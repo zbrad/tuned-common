@@ -308,3 +308,19 @@ def test_migrate_retire_old_refused_when_fetch_fails(
     with pytest.raises(Exception, match="cannot fetch origin/main"):
         tool.retire_old()
     assert "main" in fork.heads()
+
+
+def test_migrate_apply_protects_working_branches_not_old_default(
+    make_fork: Callable[..., Fork],
+) -> None:
+    fork = make_fork("w")
+    fork.git("branch", "tuned-builds-cu133")
+    fork.git("push", "-q", "origin", "tuned-builds-cu133", "work")
+    assert fork.migrate("--apply") == 0
+    assert sorted(fork.gh.protection) == [
+        "current",
+        "tuned-builds-cu133",
+        "upstream_mirror",
+        "work",
+    ]
+    assert fork.gh.protection["work"]["required_pull_request_reviews"] is None
