@@ -1108,31 +1108,9 @@ gpu_tuned_verify_bundled_cuda_flavor() {
 # (tests/test_wheel_version_audit.py cross-checks the two). GPU_TUNED_ALLOW_COUNTER_LABEL=1 also
 # accepts the retired <variant>.cu<cuda>.tuning.<N> counter, for a repo not yet migrated; it says
 # so loudly. Anything else (no label, platform-only +cu133, legacy tuning.vN) is refused.
+# Python since 2026-12-12: tuned_common.shell_commands (check-wheel-label, on WheelLabel); the text above is its specification.
 gpu_tuned_check_wheel_label() {
-    local name version local_part date
-    name="$(basename "${1:-}")"
-    if [[ ! "${name}" =~ ^[A-Za-z0-9_.]+-([^-]+)-.+\.whl$ ]]; then
-        echo "ERROR: gpu_tuned_check_wheel_label: '${name}' is not a wheel file name." >&2
-        return 1
-    fi
-    version="${BASH_REMATCH[1]}"
-    if [[ "${version}" != *+* ]]; then
-        echo "ERROR: gpu_tuned_check_wheel_label: ${name} has no local version label (+<variant>.cu<cuda>.<YYYYMMDD>); refusing to publish an unlabelled build." >&2
-        return 1
-    fi
-    local_part="${version#*+}"
-    if [[ "${local_part}" =~ ^([a-z][a-z0-9]*\.)*[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{7})(\.(0|[1-9][0-9]*))?$ ]]; then
-        date="${BASH_REMATCH[2]}"
-        if gpu_tuned_valid_date "${date}"; then return 0; fi
-        echo "ERROR: gpu_tuned_check_wheel_label: ${name} carries ${date}, which is not a real calendar date." >&2
-        return 1
-    fi
-    if [[ "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" == 1 && "${local_part}" =~ ^([a-z][a-z0-9]*\.)*[a-z][a-z0-9]*\.cu[0-9]+\.tuning\.(0|[1-9][0-9]*)$ ]]; then
-        echo "WARNING: gpu_tuned_check_wheel_label: ${name} uses the retired tuning.N counter label (GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to the date form." >&2
-        return 0
-    fi
-    echo "ERROR: gpu_tuned_check_wheel_label: ${name} local version '${local_part}' is not <variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (docs/VERSIONING.md)." >&2
-    return 1
+    _gpu_tuned_py check-wheel-label "${1:-}" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}"
 }
 
 # gpu_tuned_check_release_tag <tag> -- refuses (returns 1) unless the release tag carries the
@@ -1431,42 +1409,12 @@ gpu_tuned_require_pushed() {
 # Consolidates a call independently hand-written 12 times across 10 repos
 # (raft alone 3x) -- see
 # ~/.claude/design/tuned-common-consolidation-candidates.md finding #1.
+# Python since 2026-12-12: tuned_common.shell_commands (publish-release, on ReleasePublish); the text above is its specification.
 gpu_tuned_publish_release() {
     local repo="$1" tag="$2" title="$3" notes="$4"
     shift 4
-    gpu_tuned_require_clean_tree || return 1
-    gpu_tuned_require_pushed || return 1
-    gpu_tuned_check_release_tag "${tag}" || return 1
-    local asset path
-    for asset in "$@"; do
-        path="${asset%%#*}"
-        if [[ "${path}" == *.whl ]]; then
-            gpu_tuned_check_wheel_label "${path}" || return 1
-        fi
-    done
-    if [[ $# -eq 0 ]]; then
-        echo "ERROR: gpu_tuned_publish_release: no assets given (at least one is required)." >&2
-        return 1
-    fi
-    local notes_args=(--notes "${notes}")
-    if [[ "${notes}" == @* ]]; then
-        notes_args=(--notes-file "${notes#@}")
-    fi
-    local pre_args=() kind="published"
-    if [[ "${GPU_TUNED_PRERELEASE:-}" == 1 ]]; then
-        pre_args=(--prerelease)
-        kind="published pre-release"
-    fi
-    if ! gh release create "${tag}" \
-        --repo "${repo}" \
-        --title "${title}" \
-        --target "${GPU_TUNED_RELEASE_TARGET:-$(git rev-parse HEAD)}" \
-        "${pre_args[@]}" \
-        "${notes_args[@]}" \
-        "$@"; then
-        return 1
-    fi
-    echo "OK: ${kind} ${repo}@${tag} -- https://github.com/${repo}/releases/tag/${tag}"
+    _gpu_tuned_py publish-release "$(pwd)" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "${GPU_TUNED_PRERELEASE:-}" \
+        "${GPU_TUNED_RELEASE_TARGET:-}" "${repo}" "${tag}" "${title}" "${notes}" "$@"
 }
 
 # --- release vs publish (docs/ARCHITECTURE.md B3, I3, I5) -------------------------------------------
@@ -1502,33 +1450,10 @@ gpu_tuned_release_ready() {
 # gpu_tuned_publish_ready <marker> -- publish.sh's whole job. Refuses unless the marker exists and HEAD, the notes and
 # every asset are exactly what release.sh's gates saw; then gpu_tuned_publish_release (clean tree, pushed, tag shape);
 # then the marker is renamed <marker>.published so the same gates cannot publish twice. Run it from the repo root.
+# Python since 2026-12-12: tuned_common.shell_commands (publish-ready, on ReleasePublish); the text above is its specification.
 gpu_tuned_publish_ready() {
-    local marker="${1:?marker}" line k v repo="" tag="" title="" head="" notes="" notes_sha="" prerelease=""
-    local -a assets=() shas=()
-    [[ -f "${marker}" ]] || { echo "ERROR: no ready-marker at ${marker} -- run tuned/release.sh first; it must pass every gate." >&2; return 1; }
-    while IFS= read -r line; do
-        k="${line%%=*}"; v="${line#*=}"
-        case "${k}" in
-            repo) repo="${v}" ;; tag) tag="${v}" ;; title) title="${v}" ;; head) head="${v}" ;;
-            notes) notes="${v}" ;; notes_sha256) notes_sha="${v}" ;; prerelease) prerelease="${v}" ;;
-            asset) assets+=("${v}") ;; asset_sha256) shas+=("${v}") ;;
-        esac
-    done < "${marker}"
-    [[ -n "${repo}" && -n "${tag}" && -n "${head}" && ${#assets[@]} -gt 0 && ${#assets[@]} -eq ${#shas[@]} ]] \
-        || { echo "ERROR: ${marker} is incomplete; run tuned/release.sh again." >&2; return 1; }
-    [[ "$(git rev-parse HEAD)" == "${head}" ]] \
-        || { echo "ERROR: HEAD moved since release.sh passed (${head:0:9} -> $(git rev-parse --short=9 HEAD)); run tuned/release.sh again." >&2; return 1; }
-    [[ -f "${notes}" && "$(sha256sum "${notes}" | awk '{print $1}')" == "${notes_sha}" ]] \
-        || { echo "ERROR: the release notes changed since release.sh passed; run tuned/release.sh again." >&2; return 1; }
-    local i path
-    for i in "${!assets[@]}"; do
-        path="${assets[$i]%%#*}"
-        [[ -f "${path}" && "$(sha256sum "${path}" | awk '{print $1}')" == "${shas[$i]}" ]] \
-            || { echo "ERROR: ${path} changed or vanished since release.sh passed; run tuned/release.sh again." >&2; return 1; }
-    done
-    echo "Publishing ${repo}@${tag} (${#assets[@]} assets, HEAD ${head:0:9})..."
-    GPU_TUNED_PRERELEASE="${prerelease}" gpu_tuned_publish_release "${repo}" "${tag}" "${title}" "@${notes}" "${assets[@]}" || return 1
-    mv -f -- "${marker}" "${marker}.published"
+    local marker="${1:?marker}"
+    _gpu_tuned_py publish-ready "$(pwd)" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "${GPU_TUNED_RELEASE_TARGET:-}" "${marker}"
 }
 
 # gpu_tuned_verify_venv <venv-dir> <repo-root> — sanity-checks an existing

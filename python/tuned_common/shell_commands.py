@@ -48,6 +48,11 @@ Commands (the bash function each serves):
                                              gpu_tuned_release_gates
     release-ready <prerelease> <marker> <repo> <tag> <title> <notes> [<asset>...]
                                              gpu_tuned_release_ready
+    check-wheel-label <path> <allow-counter> gpu_tuned_check_wheel_label
+    publish-release <pwd> <allow-counter> <prerelease> <target> <repo> <tag> <title>
+        <notes> [<asset>...]                 gpu_tuned_publish_release
+    publish-ready <pwd> <allow-counter> <target> <marker>
+                                             gpu_tuned_publish_ready
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -69,13 +74,16 @@ from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
+from tuned_common.gh_cli import GhCli
 from tuned_common.native_tag import NativeTag
 from tuned_common.release_gates import ReleaseGates
+from tuned_common.release_publish import ReleasePublish
 from tuned_common.release_repo import ReleaseRepo
 from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.toolkit_spec import ToolkitSpec
+from tuned_common.wheel_label import WheelLabel
 from tuned_common.venv_check import ERR, OUT, Lines, VenvCheck
 
 logger = getLogger(__name__)
@@ -194,6 +202,19 @@ class ShellCommands:
             "require-pushed": ("gpu_tuned_require_pushed", 1, 1, self.require_pushed),
             "release-gates": ("gpu_tuned_release_gates", 1, _ANY, self.release_gates),
             "release-ready": ("gpu_tuned_release_ready", 6, _ANY, self.release_ready),
+            "check-wheel-label": (
+                "gpu_tuned_check_wheel_label",
+                2,
+                2,
+                self.check_wheel_label,
+            ),
+            "publish-release": (
+                "gpu_tuned_publish_release",
+                8,
+                _ANY,
+                self.publish_release,
+            ),
+            "publish-ready": ("gpu_tuned_publish_ready", 4, 4, self.publish_ready),
         }
 
     @classmethod
@@ -498,6 +519,36 @@ class ShellCommands:
         self._print(
             f"READY: {release[1]} passed every gate; nothing was published. Publish "
             "it with: bash tuned/publish.sh <variant>"
+        )
+
+    def check_wheel_label(self, args: list[str]) -> None:
+        """Refuse a wheel file name without the date-form local version."""
+        ok, message = WheelLabel.problem(args[0], args[1] == "1")
+        if message:
+            self._say([(ERR, message)])
+        if not ok:
+            raise _Refused("")
+
+    def publish_release(self, args: list[str]) -> None:
+        """gh release create, after the clean-tree, pushed, tag and wheel checks."""
+        pwd, allow, prerelease, target, *release = args[:8]
+        publisher = self._publisher(pwd, allow)
+        if not publisher.publish_release(release, args[8:], prerelease == "1", target):
+            raise _Refused("")
+
+    def publish_ready(self, args: list[str]) -> None:
+        """publish.sh: check the ready-marker's record, publish it, retire it."""
+        pwd, allow, target, marker = args
+        if not self._publisher(pwd, allow).publish_ready(marker, target):
+            raise _Refused("")
+
+    def _publisher(self, pwd: str, allow: str) -> ReleasePublish:
+        """A ReleasePublish whose lines go to this command's streams, flushed."""
+        return ReleasePublish(
+            GhCli(),
+            lambda on_stdout, text: self._say([(OUT if on_stdout else ERR, text)]),
+            pwd,
+            allow == "1",
         )
 
     def _verdict(self, passed: bool, lines: list[tuple[bool, str]]) -> None:
