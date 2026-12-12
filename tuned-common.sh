@@ -1514,8 +1514,8 @@ gpu_tuned_local_version_dated() {
 # --- Python delegates (moving tuned-common.sh onto python/tuned_common, 2026-12-11) ------------------------------
 # A ported gpu_tuned_* function keeps its name, arguments, stdout and exit code; its body is one _gpu_tuned_py call,
 # which runs tuned_common.shell_commands from the package beside this file: tuned/common-py/ in a consumer (vendored
-# by tuned-common's tools/vendor.py) or python/ in a tuned-common checkout. Missing package or python3 is a loud
-# failure, never a fallback. The directory is resolved once, when this file is sourced.
+# by tuned-common's tools/vendor.py) or python/ in a tuned-common checkout. A missing package, or no Python at least
+# _GPU_TUNED_PY_MIN, is a loud failure, never a fallback. The directory is resolved once, when this file is sourced.
 _GPU_TUNED_LIB_DIR="$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
 
 # _gpu_tuned_py_pkg <caller> -- prints the directory holding the tuned_common package, or fails loudly.
@@ -1536,11 +1536,33 @@ _gpu_tuned_py_script() {
     printf '%s\n' "${pkg}/tuned_common/${1}.py"
 }
 
+# The oldest Python tuned_common runs on (user, 2026-12-12: "current min is 3.14.11"). Older Pythons get no fallback.
+_GPU_TUNED_PY_MIN="3.14.11"
+
+# _gpu_tuned_py_bin <caller> -- prints the first of python3, python3.15, python3.14 on PATH that is at least
+# _GPU_TUNED_PY_MIN, or fails loudly naming each one it found. Ubuntu 24.04's /usr/bin/python3 is 3.12, so python3
+# alone is not enough. _gpu_tuned_py keeps the answer in _GPU_TUNED_PY_BIN for the rest of the shell.
+_gpu_tuned_py_bin() {
+    local cand path found=""
+    for cand in python3 python3.15 python3.14; do
+        path="$(command -v "${cand}")" || continue
+        if "${path}" -I -c 'import sys; sys.exit(sys.version_info[:3] < tuple(map(int, sys.argv[1].split("."))))' \
+            "${_GPU_TUNED_PY_MIN}" 2>/dev/null; then
+            printf '%s\n' "${path}"; return 0
+        fi
+        found+=" ${path} $("${path}" -I -c 'import platform; print(platform.python_version())' 2>/dev/null \
+            || echo "(does not run)")"
+    done
+    echo "ERROR: ${1}: Python ${_GPU_TUNED_PY_MIN} or newer is required as python3, python3.15 or python3.14 on PATH;" \
+        "found:${found:- none}." >&2
+    return 1
+}
+
 _gpu_tuned_py() {
     local caller="${FUNCNAME[1]:-_gpu_tuned_py}" pkg
     pkg="$(_gpu_tuned_py_pkg "${caller}")" || return 1
-    command -v python3 >/dev/null || { echo "ERROR: ${caller}: python3 is required." >&2; return 1; }
-    python3 -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from tuned_common.shell_commands import ShellCommands; sys.exit(ShellCommands.main(sys.argv[1:]))' "${pkg}" "$@"
+    [[ -n "${_GPU_TUNED_PY_BIN:-}" ]] || _GPU_TUNED_PY_BIN="$(_gpu_tuned_py_bin "${caller}")" || return 1
+    "${_GPU_TUNED_PY_BIN}" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from tuned_common.shell_commands import ShellCommands; sys.exit(ShellCommands.main(sys.argv[1:]))' "${pkg}" "$@"
 }
 
 # The SemVer native tag (gpu_tuned_native_semver_tag). Groups: 1 X.Y.Z, 2-4 X Y Z, 5 "-dev.<n>", 6 n, 7 metadata,

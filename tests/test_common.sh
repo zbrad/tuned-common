@@ -521,6 +521,27 @@ check "date_label: a zero-padded sequence is not a label" 0 "-" "^\\[\\]$" \
 check "date_label: an impossible date is not a label" 0 "-" "^\\[\\]$" \
   "${pre}; X=\"\$(gpu_tuned_date_label '0.7.0+gb10.cu134.20260230')\"; echo \"[\${X}]\""
 check "date_label: a native tag with seq 0 reads as the bare date" 0 "-" "^20261011$" "${pre}; gpu_tuned_date_label 'v0.20261011.0-gb10-cu134'"
+
+# --- the Python bridge picks an interpreter at least _GPU_TUNED_PY_MIN, never an older one ---
+# A shim directory stands in for PATH: python3 and python3.15 are this host's 3.12 (Ubuntu 24.04's /usr/bin/python3),
+# python3.14 is the real 3.14. The minimum is set after sourcing so the verdicts do not depend on the host's patch level.
+if [[ -x /usr/bin/python3.12 && -x /usr/bin/python3.14 ]]; then
+    pyb="$(mktemp -d)"
+    ln -s /usr/bin/python3.12 "${pyb}/python3"; ln -s /usr/bin/python3.12 "${pyb}/python3.15"
+    ln -s /usr/bin/python3.14 "${pyb}/python3.14"
+    for t in dirname mktemp; do ln -s "$(command -v "${t}")" "${pyb}/${t}"; done
+    check "py bridge: python3 at 3.12 is passed over for python3.14" 0 "-" "^20261010$" \
+      "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
+    check "py bridge: no Python new enough fails loudly, naming each one found" 1 \
+      "gpu_tuned_date_label: Python 3\\.99\\.0 or newer is required.*found: ${pyb}/python3 3\\.12\\.[0-9]+ ${pyb}/python3\\.15 3\\.12\\.[0-9]+ ${pyb}/python3\\.14 3\\.14\\.[0-9]+\\.$" "-" \
+      "${pre}; _GPU_TUNED_PY_MIN=3.99.0; PATH='${pyb}'; X=\"\$(gpu_tuned_date_label '0.7.0+gb10.cu134.20261010')\" || exit \$?; echo \"[\${X}]\""
+    check "py bridge: no python on PATH at all fails loudly" 1 "Python 3\\.14\\.0 or newer is required.*found: none\\.$" "-" \
+      "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}/none'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
+    check "py bridge: the shipped minimum is 3.14.11" 0 "-" "^3\\.14\\.11$" "${pre}; echo \"\${_GPU_TUNED_PY_MIN}\""
+    rm -rf "${pyb}"
+else
+    skip "py bridge interpreter choice" "needs /usr/bin/python3.12 and /usr/bin/python3.14"
+fi
 check "date_label: a native tag with seq 3 reads date.seq" 0 "-" "^20261011\\.3$" "${pre}; gpu_tuned_date_label 'v0.20261011.3-gb10-cu134'"
 check "date_label: a native tag with an impossible date is not a label" 0 "-" "^\\[\\]$" \
   "${pre}; X=\"\$(gpu_tuned_date_label 'v0.20260230.0-gb10-cu134')\"; echo \"[\${X}]\""
