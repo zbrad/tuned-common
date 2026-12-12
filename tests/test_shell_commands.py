@@ -450,3 +450,26 @@ def test_assert_host_os_other_os_is_refused_without_windows_note(
     result = run("assert-host-os", "darwin", "x")
     assert result.rc == 1
     assert "tuned-common.ps1" not in result.err
+
+
+def test_release_gates_unknown_key_exits_2(run: RunFn) -> None:
+    """An unknown key is refused with rc 2, as bash's gpu_tuned_release_gates did."""
+    done = run("release-gates", "", "colour=blue")
+    assert done.rc == 2 and done.out == ""
+    assert done.err == "ERROR: gpu_tuned_release_gates: unknown key 'colour'\n"
+
+
+def test_release_gates_failures_go_to_stderr(run: RunFn, tmp_path: Path) -> None:
+    """ok lines on stdout, FAIL lines on stderr, rc 1 when any gate fails."""
+    done = run("release-gates", "", "tag=v1-gb10-cu134", f"notes={tmp_path}/n.md")
+    assert done.rc == 1
+    assert "  FAIL: tag v1-gb10-cu134 carries no date label\n" in done.err
+    assert "FAIL" not in done.out
+
+
+def test_release_ready_missing_notes_is_refused(run: RunFn, tmp_path: Path) -> None:
+    """A notes file that does not exist: the bash function's error, no marker."""
+    marker = tmp_path / "READY"
+    done = run("release-ready", "", str(marker), "r", "t", "ti", "/no/notes", "/x")
+    assert done.rc == 1 and done.out == "" and not marker.exists()
+    assert done.err.startswith("ERROR: gpu_tuned_release_ready: ")

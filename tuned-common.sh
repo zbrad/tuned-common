@@ -902,22 +902,9 @@ gpu_tuned_wheel_version() {
 # ignored: build output lands there and would make every build dirty. There is
 # deliberately no override; local test builds don't publish. Prints which tree
 # it checked, because a few release scripts do not cd to the repo root first.
+# Python since 2026-12-12: tuned_common.shell_commands (require-clean-tree, on ReleaseRepo); the text above is its specification.
 gpu_tuned_require_clean_tree() {
-    local top changes
-    if ! top="$(git rev-parse --show-toplevel 2>/dev/null)"; then
-        echo "ERROR: gpu_tuned_require_clean_tree: $(pwd) is not inside a git checkout, so a clean tree cannot be shown. Run from the repo root." >&2
-        return 1
-    fi
-    changes="$(git status --porcelain --untracked-files=no 2>/dev/null || true)"
-    if [ -n "${changes}" ]; then
-        echo "ERROR: refusing to publish from a dirty tree: ${top}" >&2
-        echo "  tracked files differ from HEAD ($(git rev-parse --short HEAD 2>/dev/null || echo '?')), so the build would not match its stamped commit:" >&2
-        printf '%s\n' "${changes}" | head -10 | sed 's/^/    /' >&2
-        [ "$(printf '%s\n' "${changes}" | wc -l)" -le 10 ] || echo "    ..." >&2
-        echo "  Commit or stash these, rebuild, then publish." >&2
-        return 1
-    fi
-    echo "OK: clean tracked tree at ${top} ($(git rev-parse --short HEAD 2>/dev/null || echo '?'))"
+    _gpu_tuned_py require-clean-tree "$(pwd)"
 }
 
 # --- JSON build-info stamp (docs/ARCHITECTURE.md, "Build info") -------------------------------------
@@ -1415,17 +1402,9 @@ print("; ".join(bad) if bad else "clean" + (" (byte-identical copies of: " + ", 
 # release tags a commit on the remote: with an unpushed HEAD, `gh release create --target <branch>` silently tags the
 # remote branch's OLD tip, so the tag and the uploaded artifact name different sources (found 2026-10-18: a cu133
 # package built from an unpushed merge was published against the previous tip). rc 1 names the cause.
+# Python since 2026-12-12: tuned_common.shell_commands (require-pushed, on ReleaseRepo); the text above is its specification.
 gpu_tuned_require_pushed() {
-    local dir="${1:-.}" head contained
-    head="$(git -C "${dir}" rev-parse HEAD 2>/dev/null)" || { echo "ERROR: gpu_tuned_require_pushed: ${dir} is not a git checkout." >&2; return 1; }
-    git -C "${dir}" remote get-url origin >/dev/null 2>&1 || { echo "ERROR: gpu_tuned_require_pushed: ${dir} has no 'origin' remote." >&2; return 1; }
-    git -C "${dir}" fetch -q origin 2>/dev/null || { echo "ERROR: gpu_tuned_require_pushed: could not fetch origin to check that HEAD is pushed." >&2; return 1; }
-    contained="$(git -C "${dir}" branch -r --contains "${head}" 2>/dev/null | grep -v ' -> ' || true)"
-    if [[ -z "${contained}" ]]; then
-        echo "ERROR: gpu_tuned_require_pushed: HEAD ${head:0:9} is not on any origin branch; push it first (a release tags the commit it names)." >&2
-        return 1
-    fi
-    echo "OK: HEAD ${head:0:9} is on origin ($(echo "${contained}" | head -1 | tr -d ' '))"
+    _gpu_tuned_py require-pushed "${1:-.}"
 }
 
 # gpu_tuned_publish_release <owner/repo> <tag> <title> <notes-or-@notes-file>
@@ -1499,64 +1478,9 @@ gpu_tuned_publish_release() {
 # Keys: tag variant cuda info (package-info.txt) built (the build-tree library the tests linked; optional)
 # test_log test_pass (ERE that must match the test log) tarball smoke_log notes packaged (the packaged commit).
 # Prints "  ok:" / "  FAIL:" lines; rc 1 if any failed. A repo adds its own gates around the call with the same format.
+# Python since 2026-12-12: tuned_common.shell_commands (release-gates, on ReleaseGates); the text above is its specification.
 gpu_tuned_release_gates() {
-    local kv k v tag="" variant="" cuda="" info="" built="" test_log="" test_pass="" tarball="" smoke_log="" notes="" packaged=""
-    for kv in "$@"; do
-        k="${kv%%=*}"; v="${kv#*=}"
-        case "${k}" in
-            tag|variant|cuda|info|built|test_log|test_pass|tarball|smoke_log|notes|packaged) printf -v "${k}" '%s' "${v}" ;;
-            *) echo "ERROR: gpu_tuned_release_gates: unknown key '${k}'" >&2; return 2 ;;
-        esac
-    done
-    local f=0 got changed
-    _gate_fail() { echo "  FAIL: $*" >&2; f=$((f + 1)); }
-    _gate_ok() { echo "  ok:   $*"; }
-
-    gpu_tuned_check_release_tag "${tag}" >/dev/null 2>&1 && _gate_ok "tag carries a date label" || _gate_fail "tag ${tag} carries no date label"
-    gpu_tuned_require_clean_tree >/dev/null 2>&1 && _gate_ok "clean tracked tree" || _gate_fail "tracked files differ from HEAD (commit or stash)"
-    gpu_tuned_require_pushed >/dev/null 2>&1 && _gate_ok "HEAD is on origin" || _gate_fail "HEAD is not on origin (push it: a release tags the commit it names)"
-
-    if [[ -z "${test_log}" || ! -f "${test_log}" ]]; then
-        _gate_fail "test log not found: ${test_log:-<unset>} -- run tuned/full_test.sh"
-    elif [[ -n "${built}" && ! -e "${built}" ]]; then
-        _gate_fail "${built} not found -- cannot tell whether the test results are fresh; run tuned/build.sh"
-    elif [[ -n "${built}" && "${built}" -nt "${test_log}" ]]; then
-        _gate_fail "${built} is newer than ${test_log}: the test results predate the build; re-run tuned/full_test.sh"
-    elif ! grep -qE "${test_pass}" "${test_log}"; then
-        _gate_fail "${test_log} does not show a clean pass (looked for: ${test_pass})"
-    else
-        _gate_ok "full test suite passed, log newer than the build"
-    fi
-
-    if [[ -z "${tarball}" || ! -f "${tarball}" ]]; then
-        _gate_fail "tarball not found: ${tarball:-<unset>}"
-    else
-        got="$(sha256sum "${tarball}" | awk '{print $1}')"
-        if [[ "${got}" == "$(sed -n 's/^sha256=//p' "${info}" 2>/dev/null)" ]]; then _gate_ok "tarball sha256 matches package-info.txt"; else _gate_fail "tarball sha256 does not match package-info.txt"; fi
-        if gpu_tuned_verify_sha256_sidecar "${tarball}" 2>/dev/null; then _gate_ok "sha256 sidecar matches the tarball"; else _gate_fail "sha256 sidecar missing or not matching the tarball"; fi
-        if [[ -f "${test_log}" && "${test_log}" -nt "${tarball}" ]]; then _gate_fail "the test log is newer than the tarball; package again after testing"; else _gate_ok "tarball was made after the tests"; fi
-        if [[ ! -f "${smoke_log}" ]]; then _gate_fail "smoke log not found: ${smoke_log:-<unset>} -- run tuned/smoke_test.sh"
-        elif [[ "${tarball}" -nt "${smoke_log}" ]]; then _gate_fail "the tarball is newer than the smoke log; re-run tuned/smoke_test.sh"
-        elif ! grep -q "Smoke test summary: passed" "${smoke_log}"; then _gate_fail "${smoke_log} does not show a pass"
-        else _gate_ok "smoke test of this tarball passed"; fi
-    fi
-    if grep -qxF "cuda_tag=${cuda}" "${info}" 2>/dev/null && grep -qxF "variant=${variant}" "${info}" 2>/dev/null; then
-        _gate_ok "package-info.txt is for ${variant} ${cuda}"
-    else
-        _gate_fail "package-info.txt is for another toolkit or variant"
-    fi
-
-    changed="$(git diff --name-only "${packaged}" HEAD -- . ':!tuned/releases' 2>/dev/null || echo '?')"
-    if [[ -z "${changed}" ]]; then _gate_ok "only release notes changed since the packaged commit ${packaged}"
-    else _gate_fail "files other than tuned/releases/ changed since the packaged commit ${packaged}: $(echo "${changed}" | head -3 | tr '\n' ' ')"; fi
-
-    if [[ ! -f "${notes}" ]]; then _gate_fail "${notes} not found"
-    elif grep -q 'DRAFT — not yet published' "${notes}"; then _gate_fail "${notes} is still a draft (DRAFT banner present)"
-    elif ! git ls-files --error-unmatch "${notes}" >/dev/null 2>&1; then _gate_fail "${notes} is not committed"
-    else _gate_ok "release notes ${notes##*/} committed"; fi
-
-    unset -f _gate_fail _gate_ok
-    [[ ${f} -eq 0 ]]
+    _gpu_tuned_py release-gates "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "$@"
 }
 
 # gpu_tuned_release_marker_clear <marker> -- release.sh calls this first, so a failing run leaves no marker.
@@ -1568,30 +1492,11 @@ gpu_tuned_release_marker_clear() {
 # record what publish.sh may publish: the repo, tag, title, HEAD, the notes file and each asset (path#label) with the
 # sha256 of each. Does not publish. Asset paths and the notes file are stored absolute. GPU_TUNED_PRERELEASE=1 records
 # prerelease=1, so publish.sh publishes a pre-release (gpu_tuned_publish_release) whatever its own environment says.
+# Python since 2026-12-12: tuned_common.shell_commands (release-ready, on ReleaseGates); the text above is its specification.
 gpu_tuned_release_ready() {
     local marker="${1:?marker}" repo="${2:?repo}" tag="${3:?tag}" title="${4:?title}" notes="${5:?notes}"
     shift 5
-    [[ $# -gt 0 ]] || { echo "ERROR: gpu_tuned_release_ready: no assets given." >&2; return 1; }
-    [[ -f "${notes}" ]] || { echo "ERROR: gpu_tuned_release_ready: ${notes} not found." >&2; return 1; }
-    local tmp="${marker}.tmp.$$" spec path
-    mkdir -p "$(dirname "${marker}")"
-    {
-        echo "repo=${repo}"
-        echo "tag=${tag}"
-        echo "title=${title}"
-        echo "head=$(git rev-parse HEAD)"
-        echo "notes=$(realpath "${notes}")"
-        echo "notes_sha256=$(sha256sum "${notes}" | awk '{print $1}')"
-        [[ "${GPU_TUNED_PRERELEASE:-}" == 1 ]] && echo "prerelease=1"
-        for spec in "$@"; do
-            path="${spec%%#*}"
-            [[ -f "${path}" ]] || { echo "ERROR: gpu_tuned_release_ready: asset ${path} not found." >&2; rm -f -- "${tmp}"; return 1; }
-            echo "asset=$(realpath "${path}")${spec#"${path}"}"
-            echo "asset_sha256=$(sha256sum "${path}" | awk '{print $1}')"
-        done
-    } > "${tmp}" || { rm -f -- "${tmp}"; return 1; }
-    mv -f -- "${tmp}" "${marker}"
-    echo "READY: ${tag} passed every gate; nothing was published. Publish it with: bash tuned/publish.sh <variant>"
+    _gpu_tuned_py release-ready "${GPU_TUNED_PRERELEASE:-}" "${marker}" "${repo}" "${tag}" "${title}" "${notes}" "$@"
 }
 
 # gpu_tuned_publish_ready <marker> -- publish.sh's whole job. Refuses unless the marker exists and HEAD, the notes and

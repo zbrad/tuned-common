@@ -42,6 +42,12 @@ Commands (the bash function each serves):
     newest-release-tag <variant> <cuNNN> <channel>   (tags on stdin)
                                              gpu_tuned_newest_release_tag
     check-release-tag <tag> <allow-counter>  gpu_tuned_check_release_tag
+    require-clean-tree <pwd>                 gpu_tuned_require_clean_tree
+    require-pushed <dir>                     gpu_tuned_require_pushed
+    release-gates <allow-counter> [<key>=<value>...]
+                                             gpu_tuned_release_gates
+    release-ready <prerelease> <marker> <repo> <tag> <title> <notes> [<asset>...]
+                                             gpu_tuned_release_ready
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -64,6 +70,8 @@ from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
 from tuned_common.native_tag import NativeTag
+from tuned_common.release_gates import ReleaseGates
+from tuned_common.release_repo import ReleaseRepo
 from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
@@ -79,10 +87,11 @@ _ANY = 1 << 30  # no upper bound on a command's arguments
 class _Refused(Exception):
     """A command's failure: its message goes to stderr after the bash function name."""
 
-    def __init__(self, message: str, end: str = ".") -> None:
-        """<message>, ended with <end> ("" where bash wrote no full stop)."""
+    def __init__(self, message: str, end: str = ".", rc: int = 1) -> None:
+        """<message>, ended with <end> ("" where bash wrote no full stop); exit <rc>."""
         super().__init__(message)
         self.end = end
+        self.rc = rc
 
 
 class ShellCommands:
@@ -176,6 +185,15 @@ class ShellCommands:
                 2,
                 self.check_release_tag,
             ),
+            "require-clean-tree": (
+                "gpu_tuned_require_clean_tree",
+                1,
+                1,
+                self.require_clean_tree,
+            ),
+            "require-pushed": ("gpu_tuned_require_pushed", 1, 1, self.require_pushed),
+            "release-gates": ("gpu_tuned_release_gates", 1, _ANY, self.release_gates),
+            "release-ready": ("gpu_tuned_release_ready", 6, _ANY, self.release_ready),
         }
 
     @classmethod
@@ -208,7 +226,7 @@ class ShellCommands:
         except _Refused as refused:
             if str(refused):
                 self._stderr.write(f"ERROR: {function}: {refused}{refused.end}\n")
-            return 1
+            return refused.rc
         return 0
 
     def date_label(self, args: list[str]) -> None:
@@ -452,6 +470,40 @@ class ShellCommands:
         if message:
             self._say([(ERR, message)])
         if not ok:
+            raise _Refused("")
+
+    def require_clean_tree(self, args: list[str]) -> None:
+        """No tracked change in the checkout at cwd (<pwd> names it in the message)."""
+        self._verdict(*ReleaseRepo.clean_tree(args[0]))
+
+    def require_pushed(self, args: list[str]) -> None:
+        """HEAD of <dir> is on an origin branch, after a fetch."""
+        self._verdict(*ReleaseRepo.pushed(args[0]))
+
+    def release_gates(self, args: list[str]) -> None:
+        """Every release gate's ok/FAIL line; rc 1 if one failed, 2 on a bad key."""
+        try:
+            values = ReleaseGates.parse(args[1:])
+        except KeyError as error:
+            raise _Refused(f"unknown key '{error.args[0]}'", end="", rc=2) from None
+        lines = ReleaseGates.run(values, allow_counter=args[0] == "1")
+        self._verdict(all(passed for passed, _ in lines), lines)
+
+    def release_ready(self, args: list[str]) -> None:
+        """Write the ready-marker of a release that passed its gates."""
+        prerelease, marker, *release = args[:6]
+        problem = ReleaseGates.ready(marker, release, args[6:], prerelease == "1")
+        if problem is not None:
+            raise _Refused(problem, end="")
+        self._print(
+            f"READY: {release[1]} passed every gate; nothing was published. Publish "
+            "it with: bash tuned/publish.sh <variant>"
+        )
+
+    def _verdict(self, passed: bool, lines: list[tuple[bool, str]]) -> None:
+        """Print (on_stdout, text) lines in order; rc 1 unless <passed>."""
+        self._say([(OUT if on_stdout else ERR, text) for on_stdout, text in lines])
+        if not passed:
             raise _Refused("")
 
     def _say(self, lines: Lines) -> None:
