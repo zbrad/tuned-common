@@ -47,8 +47,9 @@ PROTECT_CURRENT: dict[str, object] = {
     "allow_force_pushes": False,
     "allow_deletions": False,
 }
-# upstream_mirror and the working branches: no force push or deletion, admins included,
-# no pull request requirement, so the mirror's fast-forward sync and our pushes still work.
+# upstream_mirror and the working branches: no force push or deletion, admins
+# included, no pull request requirement, so the mirror's fast-forward sync and our
+# pushes still work.
 PROTECT_NO_FORCE: dict[str, object] = {
     **PROTECT_CURRENT,
     "required_pull_request_reviews": None,
