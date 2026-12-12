@@ -103,6 +103,9 @@ class PipAuditReport:
     def parse_allow(text: str, path: str) -> dict[str, str]:
         """Accepted advisories, id -> reason, from an allow-file's "<id>  <reason>".
 
+        Spaces or tabs separate the id from its reason (tabs since 2026-12-12; the
+        heredoc read a tab-separated line as an id with no reason).
+
         Raises:
             ValueError: an id without a reason.
         """
@@ -111,7 +114,8 @@ class PipAuditReport:
             line = raw.split("#", 1)[0].strip()
             if not line:
                 continue
-            ident, _, reason = line.partition(" ")
+            ident, *rest = line.split(None, 1)
+            reason = rest[0] if rest else ""
             if not reason.strip():
                 raise ValueError(f"{path}: '{ident}' has no reason")
             allowed[ident] = reason.strip()

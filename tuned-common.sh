@@ -2975,7 +2975,7 @@ gpu_tuned_stamp_lib_json() {
 #      against the PyPI advisory data.
 # A vulnerable package that has a fixed version fails: the resolver chose the vulnerable one, so a pin or bound in the
 # wheel metadata is keeping it there. A vulnerable package with no fixed version is a warning and does not fail.
-# An advisory can be accepted in tuned/audit_allow.txt ("<advisory id>  <reason>", reason required); each accepted id is
+# An advisory can be accepted in tuned/audit_allow.txt ("<advisory id>  <reason>", spaces or tabs between, reason required); each accepted id is
 # printed. A check that cannot run (no network, resolver or pip-audit failure) is a failure (H4), not a skip. The report
 # goes to stdout and <log-file>; rc 0 only when the log ends with the verdict "no vulnerable package has a fix available".
 # GPU_TUNED_AUDIT_ALLOW_FILE overrides the allow-file path (the tests use it); GPU_TUNED_PIP_AUDIT_VERSION the pin.

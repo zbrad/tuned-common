@@ -81,15 +81,24 @@ def test_from_freeze_nothing_pinned_keeps_notes() -> None:
     )
 
 
+def test_parse_allow_tab_separates_id_and_reason() -> None:
+    """A tab works as the separator, as spaces do."""
+    text = "GHSA-2\tbuild only\nGHSA-3 \t only in tests\n"
+    assert PipAuditReport.parse_allow(text, "a.txt") == {
+        "GHSA-2": "build only",
+        "GHSA-3": "only in tests",
+    }
+
+
 def test_parse_allow_reads_ids_and_reasons() -> None:
     """Comments and blank lines ignored; the reason is the rest of the line."""
     text = "# header\n\nCVE-1  not reachable  # trailing\n"
     assert PipAuditReport.parse_allow(text, "a.txt") == {"CVE-1": "not reachable"}
 
 
-@mark.parametrize("line", ["GHSA-2\n", "GHSA-2\treason\n"])
+@mark.parametrize("line", ["GHSA-2\n", "GHSA-2 \t \n"])
 def test_parse_allow_id_without_reason_is_refused(line: str) -> None:
-    """A reason is required; a tab is not a separator (as in the heredoc)."""
+    """A reason is required."""
     with raises(ValueError, match="has no reason"):
         PipAuditReport.parse_allow(line, "a.txt")
 
