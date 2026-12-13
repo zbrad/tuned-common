@@ -160,20 +160,6 @@ def _run(*argv: str) -> tuple[int, str, str]:
     return rc, out.getvalue(), err.getvalue()
 
 
-def test_command_audit_report_reqs_marks_wheel_without_dependencies(
-    tmp_path: Path,
-) -> None:
-    """Only the wheel itself: no output, and <report>.nodeps for the bash caller."""
-    report = tmp_path / "report.json"
-    report.write_text(dumps({"install": [_item("w", "1")]}))
-    assert _run("audit-report-reqs", str(report), "/d/w-1-py3-none-any.whl") == (
-        0,
-        "",
-        "",
-    )
-    assert (tmp_path / "report.json.nodeps").exists()
-
-
 def test_command_audit_freeze_reqs_nothing_pinned_is_refused(tmp_path: Path) -> None:
     """Notes, then bash's ERROR line, rc 1, nothing on stdout."""
     freeze = tmp_path / "freeze.txt"

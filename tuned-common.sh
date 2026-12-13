@@ -1924,39 +1924,14 @@ gpu_tuned_stamp_lib_json() {
 # "not audited (<reason>): name==version", never silently dropped.
 GPU_TUNED_PIP_AUDIT_VERSION="${GPU_TUNED_PIP_AUDIT_VERSION:-2.10.1}"
 
+# Python since 2026-12-13: tuned_common.shell_commands (audit-deps, on DependencyAudit); the text above is its
+# specification. The usage checks and the allow file's default (beside this file) stay here.
 gpu_tuned_audit_deps() {
     local wheel="${1:?usage: gpu_tuned_audit_deps <wheel> <log-file> [pip-args...]}" log="${2:?usage: gpu_tuned_audit_deps <wheel> <log-file> [pip-args...]}"
-    local here work rc=0
+    local here
     shift 2
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # tuned/, where the vendored common.sh sits
-    command -v python3 >/dev/null || { echo "ERROR: python3 is needed for the dependency audit." >&2; return 1; }
-    work="$(mktemp -d)"
-    {
-        echo "=== dependency audit: runtime dependencies of $(basename "${wheel}") ==="
-        echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ); pip-audit ${GPU_TUNED_PIP_AUDIT_VERSION}"
-        python3 -m venv "${work}/venv" \
-            && "${work}/venv/bin/python" -m pip install --quiet --disable-pip-version-check "pip-audit==${GPU_TUNED_PIP_AUDIT_VERSION}" \
-            && "${work}/venv/bin/python" -m pip install --quiet --disable-pip-version-check --dry-run --ignore-installed \
-                   --report "${work}/report.json" "$@" "${wheel}" \
-            || { echo "ERROR: could not set up the audit venv or resolve the wheel's dependencies (network?)." >&2; rc=1; }
-        if [[ ${rc} -eq 0 ]]; then
-            # Python since 2026-12-12: tuned_common.shell_commands (audit-report-reqs, on PipAuditReport); the heredoc it replaced is in git history.
-            _gpu_tuned_py audit-report-reqs "${work}/report.json" "${wheel}" > "${work}/reqs.txt" || rc=1
-        fi
-        if [[ ${rc} -eq 0 && -e "${work}/report.json.nodeps" ]]; then
-            echo "the wheel has no runtime dependencies; nothing to audit."
-            echo "RESULT: no vulnerable package has a fix available"
-        elif [[ ${rc} -eq 0 ]]; then
-            [[ -s "${work}/reqs.txt" ]] || { echo "ERROR: the wheel resolved to no dependencies; the audit has nothing to check." >&2; rc=1; }
-        fi
-        if [[ ${rc} -eq 0 && ! -e "${work}/report.json.nodeps" ]]; then
-            _gpu_tuned_pip_audit_verdict "${work}" "${GPU_TUNED_AUDIT_ALLOW_FILE:-${here}/audit_allow.txt}" || rc=1
-        fi
-    } 2>&1 | tee "${log}"
-    # The block above runs in the pipeline's subshell, so its rc is lost; the RESULT line is the verdict.
-    grep -q '^RESULT: no vulnerable package has a fix available$' "${log}" || rc=1
-    rm -rf "${work}"
-    return "${rc}"
+    _gpu_tuned_py audit-deps "${GPU_TUNED_PIP_AUDIT_VERSION}" "${GPU_TUNED_AUDIT_ALLOW_FILE:-${here}/audit_allow.txt}" "${wheel}" "${log}" "$@"
 }
 
 # gpu_tuned_audit_venv <venv-dir> <log-file> -- audit the Python packages installed in a build or test venv (H14): the
