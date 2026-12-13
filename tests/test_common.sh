@@ -281,6 +281,8 @@ for pair in 20:17 12:7 8:5 4:2 3:1 1:1 5:3 64:61; do
   check "jobs: ${pair%%:*} cores -> ${pair##*:}" 0 "-" "^${pair##*:}$" \
     "${pre}; GPU_TUNED_NPROC=${pair%%:*} gpu_tuned_jobs"
 done
+check "jobs: an unexported GPU_TUNED_NPROC set on its own line still counts" 0 "-" "^5$" \
+  "${pre}; GPU_TUNED_NPROC=8; gpu_tuned_jobs"
 
 # --- ninja timing (gpu_tuned_ninja_timing) ---
 nt="$(mktemp -d)"
@@ -756,6 +758,8 @@ check "allocate: an unreachable remote is a loud error naming the override, neve
   "${pre}; ${aw}; gpu_tuned_allocate_date_label . nowhere"
 check "allocate: GPU_TUNED_LABEL_SEQ works offline and skips the lookup" 0 "-" "^20261011\\.3$" \
   "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=3 gpu_tuned_allocate_date_label . nowhere"
+check "allocate: an unexported GPU_TUNED_LABEL_SEQ set on its own line still counts" 0 "-" "^20261011\\.3$" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=3; gpu_tuned_allocate_date_label . nowhere"
 check "allocate: GPU_TUNED_LABEL_SEQ=0 is the bare date, even when it is taken (dev builds)" 0 "-" "^20261011$" \
   "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label . nowhere"
 check "allocate: a non-canonical GPU_TUNED_LABEL_SEQ is refused" 1 "canonical integer" "-" \

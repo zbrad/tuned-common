@@ -1767,7 +1767,8 @@ gpu_tuned_label_seq() {
 # never guesses, if the remote cannot be read and no override is given.
 # Python since 2026-12-11: tuned_common.shell_commands (allocate-date-label); the text above is its specification.
 gpu_tuned_allocate_date_label() {
-    _gpu_tuned_py allocate-date-label "${1:-.}" "${2:-origin}"
+    # Passed on the call so an unexported GPU_TUNED_LABEL_SEQ still counts, as it did in bash.
+    GPU_TUNED_LABEL_SEQ="${GPU_TUNED_LABEL_SEQ:-}" _gpu_tuned_py allocate-date-label "${1:-.}" "${2:-origin}"
 }
 
 # gpu_tuned_build_local_version <variant> [dir] [remote] -- the complete tuned local-version
@@ -1790,7 +1791,9 @@ gpu_tuned_build_local_version() {
 #   JOBS="${MAX_JOBS:-$(gpu_tuned_jobs)}". GPU_TUNED_NPROC replaces nproc (for tests).
 # Python since 2026-12-12: tuned_common.shell_commands (jobs; nproc counted as GNU nproc does); the text above is its specification.
 gpu_tuned_jobs() {
-    _gpu_tuned_py jobs
+    # Passed on the call so an unexported GPU_TUNED_NPROC still counts, as it did in bash. OMP_* stay as the
+    # environment gives them: nproc(1) read only exported values, so that is parity.
+    GPU_TUNED_NPROC="${GPU_TUNED_NPROC:-}" _gpu_tuned_py jobs
 }
 
 # gpu_tuned_ninja_timing <ninja-log> <offset-bytes> <out-tsv> [<strip-prefix>] -- per-target build
