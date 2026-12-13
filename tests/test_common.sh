@@ -146,6 +146,42 @@ check "provenance: a tracked-file change is marked dirty" 0 "-" "sha ${fork_sha}
   "${pre}; ${inrepo}; echo x >> g; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned_git_provenance; git checkout -q g 2>/dev/null"
 check "provenance: outside a git repo it is a marker, exit 0, silent" 0 "-" "^fork sha unknown, upstream unknown$" \
   "${pre}; cd /; gpu_tuned_git_provenance"
+# Slice 8: git_provenance and the JSON stamp's git fields (gpu_tuned__git_info_fields, through
+# gpu_tuned__build_info_full), recorded against the bash versions first, 2026-12-13. The JSON is compared whole, key
+# order included, with only the "built" time masked.
+check "provenance: an explicit fork url wins and loses its token" 0 "-" "^fork https://github\\.com/o/given sha ${fork_sha}, " \
+  "${pre}; ${inrepo}; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned_git_provenance https://tok@github.com/o/given.git"
+check "provenance: GPU_TUNED_BUILD_INFO_TAG wins over a tuning tag on HEAD" 0 "-" "sha ${fork_sha} tag tuning-given," \
+  "${pre}; ${inrepo}; git tag tuning-20261012; GPU_TUNED_BUILD_INFO_TAG=tuning-given GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned_git_provenance; git tag -d tuning-20261012 >/dev/null"
+check "provenance: the line has no trailing newline" 0 "-" "^0\$" \
+  "${pre}; ${inrepo}; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned_git_provenance | wc -l | tr -d ' '"
+check "provenance: a repo with no commit is unknown" 0 "-" "^fork sha unknown, upstream unknown\$" \
+  "${pre}; cd '${prov}'; git init -q -b m nocommit 2>/dev/null; cd nocommit; gpu_tuned_git_provenance"
+check "provenance: no origin stamps fork unknown" 0 "-" "^fork unknown sha [0-9a-f]{40}, upstream none\$" \
+  "${pre}; cd '${prov}'; git init -q -b m noorigin; cd noorigin; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x 2>/dev/null; gpu_tuned_git_provenance"
+check "provenance: no upstream tag before the base is nearest none" 0 "-" "ref upstream/main base [0-9a-f]{40} nearest none\$" \
+  "${pre}; cd '${prov}'; rm -rf notag; git init -q -b main notag; cd notag; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x 2>/dev/null; git remote add upstream '${prov}/up.git'; git update-ref refs/remotes/upstream/main HEAD; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned_git_provenance"
+
+bf="sed -E 's/\"built\":\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\"/\"built\":\"T\"/'"
+fj="{\"schema\":\"tuned-build-info/1\",\"package\":\"p\",\"fork\":{\"url\":\"https://github.com/zbrad/thing\",\"commit\":\"${fork_sha}\",\"dirty\":false,\"commit_count\":5}"
+check "git fields: a fork with a declared ref, the whole object in order" 0 "-" "^$(printf '%s' "${fj},\"upstream\":{\"url\":\"${prov}/up\",\"ref\":\"upstream/main\",\"base\":\"${base_sha}\",\"nearest_tag\":\"v1.0+2\"},\"built\":\"T\"}" | sed 's/[.[\*^$+?(){}|/]/\\&/g')\$" \
+  "${pre}; ${inrepo}; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned__build_info_full package=p | ${bf}"
+check "git fields: an undeclared ref is null and stops there" 0 "-" "^$(printf '%s' "${fj},\"upstream\":{\"url\":\"${prov}/up\",\"ref\":null},\"built\":\"T\"}" | sed 's/[.[\*^$+?(){}|/]/\\&/g')\$" \
+  "${pre}; ${inrepo}; unset GPU_TUNED_UPSTREAM_REF; gpu_tuned__build_info_full package=p | ${bf}"
+check "git fields: an unresolvable ref is kept, with no base" 0 "-" "^$(printf '%s' "${fj},\"upstream\":{\"url\":\"${prov}/up\",\"ref\":\"upstream/nope\"},\"built\":\"T\"}" | sed 's/[.[\*^$+?(){}|/]/\\&/g')\$" \
+  "${pre}; ${inrepo}; GPU_TUNED_UPSTREAM_REF=upstream/nope gpu_tuned__build_info_full package=p | ${bf}"
+check "git fields: a dirty tree is fork.dirty true" 0 "-" "\"dirty\":true," \
+  "${pre}; ${inrepo}; echo y >> g; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned__build_info_full package=p; git checkout -q g 2>/dev/null"
+check "git fields: no upstream remote has no upstream object" 0 "-" "^\\{\"schema\":\"tuned-build-info/1\",\"fork\":\\{\"url\":\"https://github\\.com/o/r\",\"commit\":\"[0-9a-f]{40}\",\"dirty\":false,\"commit_count\":1\\},\"built\":\"T\"\\}\$" \
+  "${pre}; cd '${prov}/nofork'; gpu_tuned__build_info_full | ${bf}"
+check "git fields: no tag before the base has no nearest_tag" 0 "-" "\"ref\":\"upstream/main\",\"base\":\"[0-9a-f]{40}\"\\},\"built\"" \
+  "${pre}; cd '${prov}/notag'; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned__build_info_full"
+check "git fields: outside a git repo only the given fields and built" 0 "-" "^\\{\"schema\":\"tuned-build-info/1\",\"package\":\"p\",\"built\":\"T\"\\}\$" \
+  "${pre}; cd /; gpu_tuned__build_info_full package=p | ${bf}"
+check "git fields: a given field replaces the automatic one in place of order" 0 "-" "^\\{\"schema\":\"tuned-build-info/1\",\"upstream\":\\{\"ref\":\"mine\",\"url\":\"${prov//\//\\/}/up\",\"base\":" \
+  "${pre}; ${inrepo}; GPU_TUNED_UPSTREAM_REF=upstream/main gpu_tuned__build_info_full upstream.ref=mine | ${bf}"
+check "git fields: a bad given field is refused" 1 "is not name=value" "-" \
+  "${pre}; ${inrepo}; gpu_tuned__build_info_full lonely"
 check "public_repo_url: scp-style, org alias, https token, ssh://" 0 "-" "^OK$" \
   "${pre}; [ \"\$(gpu_tuned_public_repo_url git@github.com:a/b.git)\" = https://github.com/a/b ] && [ \"\$(gpu_tuned_public_repo_url org-16943930@github.com:facebookresearch/faiss.git)\" = https://github.com/facebookresearch/faiss ] && [ \"\$(gpu_tuned_public_repo_url https://u:tok@github.com/a/b.git)\" = https://github.com/a/b ] && [ \"\$(gpu_tuned_public_repo_url ssh://git@github.com/a/b)\" = https://github.com/a/b ] && echo OK"
 check "embed_build_info: stamp carries fork+upstream hashes ahead of ', commit '" 0 "-" \
