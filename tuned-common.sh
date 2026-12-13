@@ -477,33 +477,12 @@ gpu_tuned_embed_build_info() {
 # Hard-fails (non-zero, message to stderr) if the section is missing
 # entirely or present but doesn't mention <expected-version>; prints the
 # section's content and returns 0 on success.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-build-info, on BuildInfo.section_name/section_text);
+# the text above is its specification. It reads the section table itself instead of objcopy --dump-section, which
+# (binutils 2.42) exits 0 for a section that does not exist: a missing section is now "has no <section> section", as
+# documented, where the bash version said "section is empty".
 gpu_tuned_verify_build_info() {
-    local file="$1" package="$2" expected_version="$3" section_override="${4:-}"
-    local section
-    if [ -n "${section_override}" ]; then
-        section="${section_override}"
-        [[ "${section}" == .* ]] || section=".${section}"
-    else
-        section=".$(printf '%s' "${package}" | tr -c 'A-Za-z0-9' '_')_build_info"
-    fi
-    local tmp content
-    tmp="$(mktemp)"
-    if ! objcopy --dump-section "${section}=${tmp}" "${file}" 2>/dev/null; then
-        rm -f "${tmp}"
-        echo "ERROR: gpu_tuned_verify_build_info: ${file} has no ${section} section -- the build-info stamp did not survive into this artifact (a packaging/install step likely rebuilt or copied from an unstamped source)." >&2
-        return 1
-    fi
-    content="$(cat "${tmp}")"
-    rm -f "${tmp}"
-    if [[ -z "${content}" ]]; then
-        echo "ERROR: gpu_tuned_verify_build_info: ${file}'s ${section} section is empty." >&2
-        return 1
-    fi
-    if [[ "${content}" != *"${expected_version}"* ]]; then
-        echo "ERROR: gpu_tuned_verify_build_info: ${file}'s ${section} section ('${content}') does not mention expected version '${expected_version}' -- wrong/stale binary shipped." >&2
-        return 1
-    fi
-    echo "OK: ${file}'s ${section} section: ${content}"
+    _gpu_tuned_py verify-build-info "${1:-}" "${2:-}" "${3:-}" "${4:-}"
 }
 
 # gpu_tuned_short_ver <version-string> — reduces a "x.y.z..." version (any

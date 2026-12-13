@@ -219,3 +219,67 @@ def test_command_verify_json_fields_prints_each_wrong_field() -> None:
         "expected 'x'.\n"
         "ERROR: gpu_tuned_verify_build_info_json: field n is 3, expected 4.\n"
     )
+
+
+@mark.parametrize(
+    ("package", "override", "section"),
+    [
+        ("pkg", "", ".pkg_build_info"),
+        ("my-pkg.x", "", ".my_pkg_x_build_info"),
+        ("é", "", ".___build_info"),
+        ("torch", "tuned_build_info", ".tuned_build_info"),
+        ("torch", ".tuned_build_info", ".tuned_build_info"),
+    ],
+)
+def test_section_name_follows_tr_or_the_override(
+    package: str, override: str, section: str
+) -> None:
+    """Each non-alphanumeric byte becomes _ (é is two); an override gains a dot."""
+    assert BuildInfo.section_name(package, override) == section
+
+
+def test_section_text_reads_as_bash_command_substitution(tmp_path: Path) -> None:
+    """Trailing newlines go, NUL bytes are dropped, other text is kept."""
+    elf = _Elf.write(tmp_path / "a.so", {".pkg_build_info": b"pkg v1\0.0\n\n"})
+    assert BuildInfo.section_text(elf, ".pkg_build_info") == "pkg v1.0"
+
+
+def test_section_text_absent_section_or_file_is_none(tmp_path: Path) -> None:
+    """No such section, no such file, or not ELF64: None."""
+    elf = _Elf.write(tmp_path / "a.so", {".other": b"x"})
+    text_file = tmp_path / "t.txt"
+    text_file.write_text("not elf\n", encoding="utf-8")
+    assert BuildInfo.section_text(elf, ".pkg_build_info") is None
+    assert BuildInfo.section_text(tmp_path / "nope", ".pkg_build_info") is None
+    assert BuildInfo.section_text(text_file, ".pkg_build_info") is None
+
+
+def test_command_verify_build_info_ok_line_and_refusals(tmp_path: Path) -> None:
+    """The OK line on stdout; each refusal is bash's message with rc 1."""
+    elf = _Elf.write(
+        tmp_path / "a.so",
+        {
+            ".pkg_build_info": b"pkg-gb10 build: pkg v1.0 (HW)\n",
+            ".empty_build_info": b"",
+        },
+    )
+    assert _run("verify-build-info", str(elf), "pkg", "1.0", "") == (
+        0,
+        f"OK: {elf}'s .pkg_build_info section: pkg-gb10 build: pkg v1.0 (HW)\n",
+        "",
+    )
+    fn = "ERROR: gpu_tuned_verify_build_info: "
+    assert _run("verify-build-info", str(elf), "pkg", "2.0") == (
+        1,
+        "",
+        f"{fn}{elf}'s .pkg_build_info section ('pkg-gb10 build: pkg v1.0 (HW)') "
+        "does not mention expected version '2.0' -- wrong/stale binary shipped.\n",
+    )
+    assert _run("verify-build-info", str(elf), "x", "1.0", "empty_build_info") == (
+        1,
+        "",
+        f"{fn}{elf}'s .empty_build_info section is empty.\n",
+    )
+    rc, out, err = _run("verify-build-info", str(elf), "other", "1.0")
+    assert (rc, out) == (1, "")
+    assert err.startswith(f"{fn}{elf} has no .other_build_info section -- ")

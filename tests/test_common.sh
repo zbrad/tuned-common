@@ -82,9 +82,10 @@ check "verify_build_info: a section override without a dot reads the JSON stamp"
   "${pre}; ${stamp}; gpu_tuned_embed_build_info_json \"\$T\" release=v9.9; gpu_tuned_verify_build_info \"\$T\" torch v9.9 tuned_build_info"
 check "verify_build_info: a section override with a dot is used as is" 0 "-" "\\.tuned_build_info section" \
   "${pre}; ${stamp}; gpu_tuned_embed_build_info_json \"\$T\" release=v9.9; gpu_tuned_verify_build_info \"\$T\" torch v9.9 .tuned_build_info"
-# binutils 2.42's objcopy --dump-section exits 0 for a section that does not exist (a warning only), so on a real ELF
-# the bash version reports a missing section as empty, never as "has no section" (checked 2026-12-12).
-check "verify_build_info: no such section in a real ELF is refused (bash: as empty)" 1 "'s \\.pkg_build_info section is empty\\.$" "-" \
+# binutils 2.42's objcopy --dump-section exits 0 for a section that does not exist (a warning only), so the bash version
+# reported a missing section in a real ELF as "section is empty" (e2c4820). The Python port reads the section table and
+# says what the function's text documents.
+check "verify_build_info: no such section in a real ELF did not survive packaging" 1 "has no \\.pkg_build_info section -- the build-info stamp did not survive into this artifact" "-" \
   "${pre}; ${stamp}; gpu_tuned_verify_build_info \"\$T\" pkg 1.0"
 check "verify_build_info: a missing file reads as no section" 1 "/nonexistent has no \\.pkg_build_info section" "-" \
   "${pre}; gpu_tuned_verify_build_info /nonexistent pkg 1.0"

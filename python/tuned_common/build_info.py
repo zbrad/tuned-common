@@ -3,7 +3,8 @@
 Port of the three Python heredocs in tuned-common.sh: gpu_tuned_build_info_json (the
 object from name[:type]=value fields), gpu_tuned_read_build_info (the .tuned_build_info
 ELF section, or a legacy *_build_info text section wrapped as JSON) and
-gpu_tuned__verify_json_fields (expected field values). The logic is the heredocs'
+gpu_tuned__verify_json_fields (expected field values). Since 2026-12-12 also gpu_tuned_verify_build_info,
+the text read-back of a named section (section_name, section_text). The logic is the heredocs'
 own, so the stamp is byte-identical; what changed is that every failure is a ValueError
 with a message, where the heredocs let a short file, a section that is not JSON or a
 non-integer expected value end in a traceback.
@@ -116,6 +117,45 @@ class BuildInfo:
                 legacy = {"schema": "text", "section": name, "text": text}
                 return dumps(legacy, separators=(",", ":"))
         raise ValueError(f"{path} has no {SECTION} (or legacy *_build_info) section")
+
+    @staticmethod
+    def section_name(package: str, override: str = "") -> str:
+        """The section gpu_tuned_embed_build_info stamps: .<package>_build_info.
+
+        Each byte of <package> that is not an ASCII letter or digit becomes "_", as
+        bash's tr -c 'A-Za-z0-9' '_' did. A non-empty <override> is used instead,
+        with a leading "." added when it has none.
+        """
+        if override:
+            return override if override.startswith(".") else f".{override}"
+        safe = "".join(
+            chr(b) if chr(b).isascii() and chr(b).isalnum() else "_"
+            for b in package.encode("utf-8")
+        )
+        return f".{safe}_build_info"
+
+    @staticmethod
+    def section_text(path: Path, name: str) -> Optional[str]:
+        """The text of section <name> in <path>, as bash's $(cat) read it.
+
+        Trailing newlines are dropped and NUL bytes removed. None when the file cannot
+        be read, is not a little-endian ELF64 file, or has no such section.
+        """
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return None
+        if data[:4] != b"\x7fELF" or data[4:6] != b"\x02\x01":
+            return None
+        try:
+            sections = BuildInfo._sections(data)
+        except (StructError, IndexError, ValueError):
+            return None
+        if name not in sections:
+            return None
+        off, size = sections[name]
+        raw = data[off : off + size].replace(b"\0", b"")
+        return raw.decode("utf-8", "replace").rstrip("\n")
 
     @staticmethod
     def mismatches(text: str, expected: list[str]) -> list[str]:

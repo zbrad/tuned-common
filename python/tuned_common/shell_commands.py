@@ -33,6 +33,8 @@ Commands (the bash function each serves):
     assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
     build-info-json [<name[:type]=value>...] gpu_tuned_build_info_json
     read-build-info <elf>                    gpu_tuned_read_build_info
+    verify-build-info <file> <package> <version> [<section>]
+                                             gpu_tuned_verify_build_info
     verify-json-fields <json> [<name[:type]=expected>...]
                                             gpu_tuned__verify_json_fields
     audit-report-reqs <report.json> <wheel>  gpu_tuned_audit_deps, what to audit
@@ -170,6 +172,12 @@ class ShellCommands:
                 1,
                 1,
                 self.read_build_info,
+            ),
+            "verify-build-info": (
+                "gpu_tuned_verify_build_info",
+                3,
+                4,
+                self.verify_build_info,
             ),
             "verify-json-fields": (
                 "gpu_tuned_verify_build_info_json",
@@ -478,6 +486,26 @@ class ShellCommands:
             self._print(BuildInfo.read(Path(args[0])))
         except (OSError, ValueError) as error:
             raise _Refused(str(error)) from None
+
+    def verify_build_info(self, args: list[str]) -> None:
+        """Require <file>'s stamp section to hold <version>; print the OK line."""
+        file, package, version = args[:3]
+        section = BuildInfo.section_name(package, args[3] if len(args) > 3 else "")
+        content = BuildInfo.section_text(Path(file), section)
+        if content is None:
+            raise _Refused(
+                f"{file} has no {section} section -- the build-info stamp did not "
+                "survive into this artifact (a packaging/install step likely rebuilt "
+                "or copied from an unstamped source)"
+            )
+        if not content:
+            raise _Refused(f"{file}'s {section} section is empty")
+        if version not in content:
+            raise _Refused(
+                f"{file}'s {section} section ('{content}') does not mention expected "
+                f"version '{version}' -- wrong/stale binary shipped"
+            )
+        self._print(f"OK: {file}'s {section} section: {content}")
 
     def verify_json_fields(self, args: list[str]) -> None:
         """Require each name[:type]=expected field; one error line per wrong field."""
