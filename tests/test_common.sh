@@ -1170,6 +1170,53 @@ fk="$(mktemp -d)"; mkdir -p "${fk}/bin"; : > "${fk}/lib.so"
 printf '#!/bin/bash\n[[ "$1" == --list-elf ]] || exit 0\nfor i in $(seq 1 400); do echo "ELF file    $i: lib.so.1.0.1.sm_121a.cubin"; done\n' > "${fk}/bin/cuobjdump"; chmod +x "${fk}/bin/cuobjdump"
 check "has_device_code: a 400-line listing is yes on every one of 200 runs (no SIGPIPE under pipefail)" 0 "-" "^200$" "${pre}; n=0; for i in \$(seq 1 200); do CUDA_HOME='${fk}' gpu_tuned_so_has_device_code '${fk}/lib.so' && n=\$((n+1)); done; echo \$n"
 rm -rf "${fk}"
+# --- audit_deps offline: a fake python3 (venv, pip, pip-audit); tests/test_audit_deps.sh runs the real thing ---
+au="$(mktemp -d)"; mkdir -p "${au}/bin" "${au}/nopy"
+cat > "${au}/bin/python3" <<'SHIM'
+#!/bin/bash
+# venv: DIR/bin/python is this script, DIR/bin/pip-audit runs ${FAKE_AUDIT}; pip install: records its args, writes
+# ${FAKE_REPORT} to --report, says something on stderr; anything else (the bridge's version probe) fails.
+if [[ "${1:-} ${2:-}" == "-m venv" ]]; then
+    [[ "${FAKE_MODE:-}" != venvfail ]] || { echo "venv: cannot" >&2; exit 1; }
+    mkdir -p "$3/bin"; cp "$0" "$3/bin/python"
+    printf '#!/bin/bash\n[ -z "${FAKE_SEEN:-}" ] || cp "$4" "${FAKE_SEEN}"\n%s\n' "${FAKE_AUDIT:-exit 1}" > "$3/bin/pip-audit"; chmod +x "$3/bin/pip-audit"; exit 0
+fi
+if [[ "${1:-} ${2:-} ${3:-}" == "-m pip install" ]]; then
+    echo "$*" >> "${FAKE_LOG:-/dev/null}"; echo "pip: resolving" >&2
+    prev=""; for a in "$@"; do [[ "${prev}" == --report ]] && cat "${FAKE_REPORT}" > "${a}"; prev="${a}"; done; exit 0
+fi
+exit 1
+SHIM
+chmod +x "${au}/bin/python3"
+for t in bash mktemp date basename dirname tee grep rm sed cat python3.14 env; do ln -sf "$(command -v "${t}")" "${au}/nopy/${t}"; done
+: > "${au}/w-1.0-py3-none-any.whl"; : > "${au}/allow.txt"
+printf '{"install": [{"metadata": {"name": "w", "version": "1.0"}}]}\n' > "${au}/nodeps.json"
+printf '{"install": [{"metadata": {"name": "w", "version": "1.0"}}, {"metadata": {"name": "Jinja2", "version": "3.1.6"}}]}\n' > "${au}/deps.json"
+printf '{}\n' > "${au}/bad.json"
+printf '{"dependencies": [{"name": "jinja2", "version": "3.1.6", "vulns": []}], "fixes": []}\n' > "${au}/clean.json"
+ad() { printf "%s; export GPU_TUNED_AUDIT_ALLOW_FILE='%s/allow.txt' FAKE_LOG='%s/pip.log' %s; PATH='%s/bin':\$PATH gpu_tuned_audit_deps '%s/w-1.0-py3-none-any.whl' '%s/log.txt' %s || exit \$?" \
+    "${pre}" "${au}" "${au}" "$1" "${au}" "${au}" "${au}" "${2:-}"; }
+check "audit_deps: a venv that cannot be made fails, after the header, all on stdout" 1 "-" "^ERROR: could not set up the audit venv or resolve the wheel's dependencies \\(network\\?\\)\\.$" "$(ad FAKE_MODE=venvfail)"
+check "audit_deps: the header names the wheel and the pip-audit pin" 1 "-" "^=== dependency audit: runtime dependencies of w-1\\.0-py3-none-any\\.whl ===$" "$(ad FAKE_MODE=venvfail)"
+check "audit_deps: the date line is UTC ISO 8601 with the pin" 1 "-" "^date: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z; pip-audit 2\\.10\\.1$" "$(ad FAKE_MODE=venvfail)"
+check "audit_deps: the log holds what was printed" 1 "-" "^venv: cannot$" "$(ad FAKE_MODE=venvfail) ; true" 
+check "audit_deps: the log file is the same text" 0 "-" "^ERROR: could not set up the audit venv" "$(ad FAKE_MODE=venvfail | sed 's/ || exit.*//') >/dev/null || true; cat '${au}/log.txt'"
+check "audit_deps: no runtime dependencies passes, pip's stderr in the report" 0 "-" "^RESULT: no vulnerable package has a fix available$" "$(ad "FAKE_REPORT='${au}/nodeps.json'")"
+check "audit_deps: the no-dependency note" 0 "-" "^the wheel has no runtime dependencies; nothing to audit\\.$" "$(ad "FAKE_REPORT='${au}/nodeps.json'")"
+check "audit_deps: pip's own messages are in the report" 0 "-" "^pip: resolving$" "$(ad "FAKE_REPORT='${au}/nodeps.json'")"
+check "audit_deps: a report that is not pip's fails with the reason" 1 "-" "^ERROR: gpu_tuned_audit_deps: not a pip install report \\(missing 'install'\\)\\.$" "$(ad "FAKE_REPORT='${au}/bad.json'")"
+check "audit_deps: pip-audit producing nothing fails, its stderr indented" 1 "-" "^  audit: boom$" "$(ad "FAKE_REPORT='${au}/deps.json' FAKE_AUDIT='echo audit: boom >&2; exit 1'")"
+check "audit_deps: pip-audit producing nothing is named" 1 "-" "^ERROR: pip-audit produced no result\\.$" "$(ad "FAKE_REPORT='${au}/deps.json' FAKE_AUDIT='echo audit: boom >&2; exit 1'")"
+check "audit_deps: pip-audit is given the resolved requirements" 0 "-" "^Jinja2==3\\.1\\.6$" \
+  "$(ad "FAKE_REPORT='${au}/deps.json' FAKE_SEEN='${au}/reqs.seen' FAKE_AUDIT='cat ${au}/clean.json'") >/dev/null; cat '${au}/reqs.seen'"
+check "audit_deps: a clean pip-audit result passes" 0 "-" "^RESULT: no vulnerable package has a fix available$" \
+  "$(ad "FAKE_REPORT='${au}/deps.json' FAKE_AUDIT='cat ${au}/clean.json'")"
+rm -f "${au}/pip.log"
+check "audit_deps: extra arguments go to the resolving pip install, before the wheel" 0 "-" "report\\.json --find-links /x .*/w-1\\.0-py3-none-any\\.whl$" \
+  "$(ad "FAKE_REPORT='${au}/nodeps.json'" "--find-links /x") >/dev/null; tail -1 '${au}/pip.log'"
+check "audit_deps: no python3 on PATH is refused" 1 "^ERROR: python3 is needed for the dependency audit\\.$" "-" \
+  "${pre}; PATH='${au}/nopy' gpu_tuned_audit_deps '${au}/w-1.0-py3-none-any.whl' '${au}/log2.txt' || exit \$?"
+rm -rf "${au}"
 # --- verify_jit_cache (flashinfer full_test's jit-cache gate, phase 3 E4): a cuobjdump shim keyed by each file's first line ---
 jc="$(mktemp -d)"; mkdir -p "${jc}/cuda/bin" "${jc}/fake" "${jc}/site/data/a" "${jc}/site/jit/b"
 cat > "${jc}/cuda/bin/cuobjdump" <<'SHIM'
