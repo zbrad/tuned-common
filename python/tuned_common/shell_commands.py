@@ -80,6 +80,8 @@ Commands (the bash function each serves):
     verify-toolkit-libs <cuda-home> <toolkit-lib-dir> [<elf>...]
                                              gpu_tuned_verify_toolkit_libs
     so-has-device-code <cuda-home> <elf>     gpu_tuned_so_has_device_code
+    verify-jit-cache <cuda-home> <toolkit-lib-dir> <arch> <prefix> <dir>...
+                                             gpu_tuned_verify_jit_cache
     so-mark-for <cuda-home> <elf> <variant> <toolkit>
                                              gpu_tuned_so_mark_for
     axes-manifest <cuda-home> <so-mark> <stage> <variant> <toolkit> <out> <name>...
@@ -127,6 +129,7 @@ from tuned_common.cuda_check import CudaCheck
 from tuned_common.date_label import DateLabel
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
+from tuned_common.jit_cache_gate import JitCacheGate
 from tuned_common.gh_cli import GhCli
 from tuned_common.loader_check import LoaderCheck
 from tuned_common.native_tag import NativeTag
@@ -354,6 +357,12 @@ class ShellCommands:
                 2,
                 2,
                 self.so_has_device_code,
+            ),
+            "verify-jit-cache": (
+                "gpu_tuned_verify_jit_cache",
+                2,
+                _ANY,
+                self.verify_jit_cache,
             ),
             "so-mark-for": ("gpu_tuned_so_mark_for", 4, 4, self.so_mark_for),
             "axes-manifest": (
@@ -930,6 +939,14 @@ class ShellCommands:
             self._say([(ERR, message)])
         if code:
             raise _Refused("", rc=code)
+
+    def verify_jit_cache(self, args: list[str]) -> None:
+        """The jit-cache gate: every device module single-arch, no PTX, toolkit OK."""
+        cuda_home, lib_dir, *rest = args
+        if len(rest) < 3 or not rest[0]:
+            raise _Refused("need <arch> <display-prefix> <dir>...", end="")
+        arch, prefix, *dirs = rest
+        self._checked(*JitCacheGate(cuda_home, lib_dir).check(arch, prefix, dirs))
 
     def so_mark_for(self, args: list[str]) -> None:
         """Print the mark a shared object must carry; rc 1 when it cannot be told."""

@@ -1476,27 +1476,12 @@ gpu_tuned_so_has_device_code() {
 # (gpu_tuned_verify_toolkit_libs). File names in the "  FAIL:" lines drop "<display-prefix>/". Prints one
 # "  FAIL: ..." line per failure, the "  checked N jit-cache shared objects ..." summary and the toolkit line on
 # stdout, the checks' own ERROR lines on stderr; rc 1 on any failure, or when no shared object is found.
+# Python since 2026-12-13 (phase 3 E4): tuned_common.shell_commands (verify-jit-cache, on JitCacheGate); the text above
+# is its specification. One Python start for the whole tree, where the bash loop made two bridge calls per file; a
+# module cuobjdump cannot classify is now a "  FAIL: cannot tell whether <file> has device code" line (the loop
+# counted it as host-only and passed).
 gpu_tuned_verify_jit_cache() {
-    local arch="${1:-}" prefix="${2:-}" rc=0 so n=0 host_only=0 ptx any=""
-    [[ -n "${arch}" && $# -ge 3 ]] || { echo "ERROR: gpu_tuned_verify_jit_cache: need <arch> <display-prefix> <dir>..." >&2; return 1; }
-    shift 2
-    while IFS= read -r so; do
-        n=$((n + 1))
-        # A host-only module (no device code) has nothing to check for arch or PTX.
-        gpu_tuned_so_has_device_code "${so}" || { host_only=$((host_only + 1)); continue; }
-        any="${so}"
-        gpu_tuned_verify_arch "${so}" "${arch}" >/dev/null || { echo "  FAIL: ${so#"${prefix}"/} is not exactly ${arch}"; rc=1; }
-        # A cuobjdump that cannot run or read the file is a failure, not "no PTX" (H4).
-        ptx="$(cuobjdump --list-ptx "${so}" 2>&1)" || { echo "  FAIL: cuobjdump --list-ptx failed on ${so#"${prefix}"/}: ${ptx}"; rc=1; continue; }
-        # Only cuobjdump's "PTX file <n>: <name>" entries are PTX: its "No PTX file found" message quotes the file name,
-        # which can itself contain sm_<arch> (0.7.4's cake_vsa_sm120_*_sm_121a_*.so did, a false positive).
-        [[ -z "$(printf '%s\n' "${ptx}" | grep -E '^PTX file +[0-9]+:' || true)" ]] || { echo "  FAIL: ${so#"${prefix}"/} embeds PTX"; rc=1; }
-    done < <({ find "$@" -name '*.so' 2>/dev/null || true; } | sort)
-    [[ ${n} -gt 0 ]] || { echo "  FAIL: no shared objects in the installed jit-cache"; rc=1; }
-    echo "  checked ${n} jit-cache shared objects (${host_only} host-only; the rest single-arch ${arch}, no PTX)"
-    if [[ -n "${any}" ]] && gpu_tuned_verify_toolkit_libs "${any}"; then echo "  ok:   toolkit libraries resolve under ${CUDA_HOME:-}"
-    else echo "  FAIL: toolkit libraries do not resolve under ${CUDA_HOME:-}"; rc=1; fi
-    return "${rc}"
+    _gpu_tuned_py verify-jit-cache "${CUDA_HOME:-}" "${GPU_TUNED_TOOLKIT_LIB_DIR:-}" "$@"
 }
 
 # gpu_tuned_so_mark_for <elf> <variant> <toolkit> -- prints the mark a shared object must carry (docs/ARCHITECTURE.md

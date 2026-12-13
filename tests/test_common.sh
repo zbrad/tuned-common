@@ -1224,8 +1224,10 @@ check "verify_jit_cache: every file is counted, in sort order of the FAIL lines"
   "$(jp "${C}" "2>/dev/null | sed -n 's|^  FAIL: .*jit/c/\\(lib[a-z]*\\)\\.so.*|\\1|p' | paste -sd' '")"
 rm -rf "${jc}/site/jit/c"
 mk site/jit/d/libjunk.so junk
-check "verify_jit_cache: a module cuobjdump cannot classify is counted as host-only (fail-open in the loop it was copied from)" 0 "could not classify .*libjunk\\.so" \
-  "^  checked 4 jit-cache shared objects \\(2 host-only;" "$(jr "${J}")"
+check "verify_jit_cache: a module cuobjdump cannot classify fails (the loop it was copied from counted it as host-only)" 1 "could not classify .*libjunk\\.so" \
+  "^  FAIL: cannot tell whether jit/d/libjunk\\.so has device code$" "$(jr "${J}")"
+check "verify_jit_cache: an unclassifiable module is counted but not as host-only" 0 "-" "^  checked 4 jit-cache shared objects \\(1 host-only;" \
+  "$(jp "${J}" "2>/dev/null")"
 rm -rf "${jc}"
 if ! command -v cmake >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
     skip "so_names_cmake: axis marks" "needs cmake and gcc; NOT verified on this machine"
