@@ -821,8 +821,101 @@ check "verify_no_pip_cmake_deps: a clean cache passes" 0 "-" "-" "HOME='${ip}/ho
 printf 'SWIG_DIR:PATH=%s/home/.local/lib/python3.14/site-packages/pkgA/lib64/cmake/swig\n' "${ip}" > "${ip}/swig.cache"
 check "verify_no_pip_cmake_deps: SWIG_DIR in the build venv's swig wheel is not a package dependency" 0 "-" "-" "HOME='${ip}/home' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/swig.cache'\""
 check "verify_no_pip_cmake_deps: a missing cache file fails" 1 "no such cache file" "-" "bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/none'\""
+printf 'nvtx3_DIR:PATH=%s/home/.local/lib/python3.14/site-packages/pkgA/lib64/cmake/nvtx3\nrmm_ROOT:PATH=%s/home/.local/lib/python3.14/site-packages/pkgC\nCMAKE_FOO_DIR:PATH=%s/home/.local/lib/python3.14/site-packages/pkgA\nnvtx3_DIR:PATH=/opt/second\n' "${ip}" "${ip}" "${ip}" > "${ip}/two.cache"
+printf 'rmm_DIR:PATH=%s/home/.local/lib/python3.14/site-packages/pkgC/x\n' "${ip}" > "${ip}/rmm.cache"
+check "verify_no_pip_cmake_deps: every pip entry is named in cache order, then the nvtx3 note and the remedy" 1 "-" "-" \
+  "HOME='${ip}/home' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/two.cache'\" 2> '${ip}/two.err'; rc=\$?; diff <(sed 's#${ip}#IP#g' '${ip}/two.err') - <<'EOF' >&2 || exit 9
+ERROR: CMake resolved nvtx3_DIR from a pip wheel: IP/home/.local/lib/python3.14/site-packages/pkgA/lib64/cmake/nvtx3
+ERROR: CMake resolved rmm_ROOT from a pip wheel: IP/home/.local/lib/python3.14/site-packages/pkgC
+  nvtx3: this is NOT the tuned copy. The fleet fetches nvtx3 at the pinned rapids-cmake, builds and tests against
+  that copy and ships it in the package. The wheel's copy is unpinned, untested here and unaligned with the rest of
+  the tree; an equal version number (both 3.2.0 when this was written) does not show the contents match.
+  Remove the wheel (see gpu_tuned_warn_pip_cmake_packages) and reconfigure with -U<var> for each entry above.
+EOF
+exit \$rc"
+check "verify_no_pip_cmake_deps: a pip entry other than nvtx3 gets no nvtx3 note" 1 "resolved rmm_DIR from a pip wheel" "-" \
+  "HOME='${ip}/home' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/rmm.cache'\" 2>&1 | grep -q 'NOT the tuned' && exit 9; HOME='${ip}/home' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/rmm.cache'\""
+check "verify_no_pip_cmake_deps: no user site-packages to ignore passes any cache" 0 "-" "-" \
+  "HOME='${ip}/empty' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/two.cache'\""
+check "verify_no_pip_cmake_deps: a prefix only matches whole path components" 0 "-" "-" \
+  "printf 'x_DIR:PATH=%s/home/.local/lib/python3.14/site-packagesX/y\n' '${ip}' > '${ip}/near.cache'; HOME='${ip}/home' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/near.cache'\""
 check "warn_pip_cmake_packages: nothing installed prints nothing" 0 "-" "^\\[\\]$" "echo \"[\$(HOME='${ip}/empty' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\" 2>&1)]\""
 rm -rf "${ip}"
+
+# --- slice 7: verify_resolves_in, verify_pin_honored, assert_cmake_cache_consistent (recorded against bash first,
+# 2026-12-12). ldd is a stub that prints FAKE_LDD_OUT and records the LD_LIBRARY_PATH it was run with.
+s7="$(mktemp -d)"
+mkdir -p "${s7}/bin" "${s7}/pkg/lib" "${s7}/real" "${s7}/b/cpp" "${s7}/other/cpp"
+printf '%s\n' '#!/bin/bash' 'printf "%s" "${LD_LIBRARY_PATH}" > "${FAKE_LDD_ENV}"' 'cat "${FAKE_LDD_OUT}"' 'exit "${FAKE_LDD_RC:-0}"' > "${s7}/bin/ldd"
+chmod +x "${s7}/bin/ldd"; : > "${s7}/elf"
+printf '\tlinux-vdso.so.1 (0x1)\n\tlibfoo-cu134.so => %s/pkg/lib/libfoo-cu134.so (0x2)\n\tlibbar.so.1 => /usr/lib/libbar.so.1 (0x3)\n\tlibgone.so => not found\n\tlibfoo-cu134.so.9 => /elsewhere/libfoo.so.9 (0x4)\n' "${s7}" > "${s7}/ldd.out"
+ri="PATH='${s7}/bin':\$PATH FAKE_LDD_OUT='${s7}/ldd.out' FAKE_LDD_ENV='${s7}/ldd.env'"
+check "verify_resolves_in: a library resolving inside the package passes, silently" 0 "-" "^\\[\\]$" \
+  "${pre}; echo \"[\$(${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libfoo-cu134\\.so')]\""
+check "verify_resolves_in: ldd runs with <dir>/lib, <dir>/lib64 and the extra entries first" 0 "-" "^${s7}/pkg/lib:${s7}/pkg/lib64:/x/lib\$" \
+  "${pre}; GPU_TUNED_SMOKE_LD_EXTRA=/x/lib ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libfoo' && cat '${s7}/ldd.env'"
+check "verify_resolves_in: no extra entries adds no separator" 0 "-" "^${s7}/pkg/lib:${s7}/pkg/lib64\$" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libfoo' && cat '${s7}/ldd.env'"
+check "verify_resolves_in: a library outside the package is named with its ldd line" 1 "ERROR: gpu_tuned_verify_resolves_in: elf: '\\^libbar' resolves outside ${s7}/pkg: 	libbar\\.so\\.1 => /usr/lib/libbar\\.so\\.1 \\(0x3\\)\$" "-" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libbar'"
+check "verify_resolves_in: a library that is not found resolves outside" 1 "'libgone' resolves outside .*libgone\\.so => not found" "-" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' 'libgone'"
+check "verify_resolves_in: a library ldd does not list is named" 1 "elf does not list a library matching '\\^libnone'\\.\$" "-" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libnone'"
+check "verify_resolves_in: every regex is checked, each failure reported" 1 "-" "^2 0\$" \
+  "source '${LIB}'; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libbar' '^libfoo' '^libnone' 2> '${s7}/many.err'; rc=\$?; echo \"\$(grep -c ERROR '${s7}/many.err') \$(grep -c libfoo '${s7}/many.err')\"; exit \$rc"
+check "verify_resolves_in: only the first matching line counts" 0 "-" "-" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libfoo-cu134\\.so'"
+check "verify_resolves_in: the regex is matched against the library name, not the path" 1 "does not list a library matching 'pkg/lib'" "-" \
+  "${pre}; ${ri} gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' 'pkg/lib'"
+check "verify_resolves_in: an ldd that fails lists nothing" 1 "elf does not list a library matching '\\^libfoo'" "-" \
+  "${pre}; printf 'not a dynamic executable\n' > '${s7}/nd.out'; PATH='${s7}/bin':\$PATH FAKE_LDD_OUT='${s7}/nd.out' FAKE_LDD_ENV='${s7}/ldd.env' FAKE_LDD_RC=1 gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf' '^libfoo'"
+check "verify_resolves_in: no regex is a usage error" 1 "need <dir> <elf> <lib-regex>\\.\\.\\. \\(got dir='${s7}/pkg' elf='${s7}/elf'\\)\\.\$" "-" \
+  "${pre}; gpu_tuned_verify_resolves_in '${s7}/pkg' '${s7}/elf'"
+check "verify_resolves_in: a missing dir or elf is a usage error" 1 "need <dir> <elf>.*got dir='/none' elf='${s7}/elf'" "-" \
+  "${pre}; gpu_tuned_verify_resolves_in /none '${s7}/elf' x"
+check "verify_resolves_in: no arguments is a usage error" 1 "got dir='' elf=''" "-" \
+  "${pre}; gpu_tuned_verify_resolves_in"
+
+ln -s "${s7}/real" "${s7}/link"
+check "verify_pin_honored: nothing pinned is nothing to check" 0 "-" "^\\[\\]$" \
+  "${pre}; echo \"[\$(gpu_tuned_verify_pin_honored CUB '' '${s7}/real')]\""
+check "verify_pin_honored: the pinned directory used passes and says so" 0 "-" "^OK: CUB used the explicitly pinned directory \\(${s7}/real\\)\$" \
+  "${pre}; gpu_tuned_verify_pin_honored CUB '${s7}/real' '${s7}/real'"
+check "verify_pin_honored: a symlink to the pinned directory is the same directory" 0 "-" "^OK: CUB used .*\\(${s7}/link\\)\$" \
+  "${pre}; gpu_tuned_verify_pin_honored CUB '${s7}/real/' '${s7}/link'"
+check "verify_pin_honored: another directory is a silent override, fatal" 1 "-" "-" \
+  "source '${LIB}'; gpu_tuned_verify_pin_honored CUB '${s7}/real' '${s7}/pkg' 2> '${s7}/pin.err'; rc=\$?; diff <(sed 's#${s7}#S#g' '${s7}/pin.err') - <<'EOF' >&2 || exit 9
+ERROR: explicit -DCUB_DIR=\"S/real\" was silently overridden by CMake
+  (actually resolved to \"S/pkg\"). This means CUDA_HOME's own bundled
+  CUB failed CMake's version check (PACKAGE_FIND_VERSION) and was rejected --
+  CMake does not surface this as its own warning or error, it just searches
+  elsewhere. Upgrade to a newer CUDA_HOME toolkit, or investigate why the pin
+  failed, rather than trusting whatever CMake's fallback search happened to find.
+EOF
+exit \$rc"
+check "verify_pin_honored: an empty resolved directory is an override" 1 "silently overridden" "-" \
+  "${pre}; gpu_tuned_verify_pin_honored CUB '${s7}/real' ''"
+# readlink -f prints nothing when a directory on the way is missing, so two such paths compare equal (bash, 2026-12-12).
+check "verify_pin_honored: two paths under missing directories compare equal (readlink -f quirk)" 0 "-" "^OK: " \
+  "${pre}; gpu_tuned_verify_pin_honored CUB /none/a /none/b"
+
+printf 'CMAKE_CUDA_COMPILER:FILEPATH=%s/cuda/bin/nvcc\nCMAKE_HOME_DIRECTORY:INTERNAL=%s/b/cpp\nCMAKE_CUDA_COMPILER:FILEPATH=/later/nvcc\n' "${s7}" "${s7}" > "${s7}/b/CMakeCache.txt"
+mkdir -p "${s7}/nokeys"; printf 'OTHER:STRING=1\n' > "${s7}/nokeys/CMakeCache.txt"
+ac="${pre}; GPU_TUNED_REPO_ROOT='${s7}/b'"
+check "assert_cmake_cache_consistent: no cache yet is fine" 0 "-" "^\\[\\]$" \
+  "${ac}; echo \"[\$(CUDA_HOME=/x gpu_tuned_assert_cmake_cache_consistent '${s7}/empty')]\""
+check "assert_cmake_cache_consistent: the same toolkit and source tree pass, silently" 0 "-" "^\\[\\]$" \
+  "${ac}; echo \"[\$(CUDA_HOME='${s7}/cuda' gpu_tuned_assert_cmake_cache_consistent '${s7}/b')]\""
+check "assert_cmake_cache_consistent: another toolkit is refused, with the remedy" 1 "^ERROR: ${s7}/b/CMakeCache\\.txt was configured with ${s7}/cuda/bin/nvcc, but CUDA_HOME=/other\\. Remove that tree first: rm -rf ${s7}/b\$" "-" \
+  "${ac}; CUDA_HOME=/other gpu_tuned_assert_cmake_cache_consistent '${s7}/b'"
+check "assert_cmake_cache_consistent: another source tree is refused" 1 "^ERROR: .*was configured for source tree ${s7}/b/cpp, not ${s7}/other/cpp -- looks copied from another checkout\\. Remove that tree first: rm -rf ${s7}/b\$" "-" \
+  "${pre}; GPU_TUNED_REPO_ROOT='${s7}/other' CUDA_HOME='${s7}/cuda' gpu_tuned_assert_cmake_cache_consistent '${s7}/b'"
+check "assert_cmake_cache_consistent: GPU_TUNED_CMAKE_SOURCE_DIR names the source tree" 0 "-" "^\\[\\]$" \
+  "${pre}; echo \"[\$(GPU_TUNED_REPO_ROOT=/unused GPU_TUNED_CMAKE_SOURCE_DIR='${s7}/b/cpp' CUDA_HOME='${s7}/cuda' gpu_tuned_assert_cmake_cache_consistent '${s7}/b')]\""
+check "assert_cmake_cache_consistent: a cache without those keys is not judged" 0 "-" "^\\[\\]$" \
+  "${pre}; echo \"[\$(GPU_TUNED_REPO_ROOT=/x CUDA_HOME=/y gpu_tuned_assert_cmake_cache_consistent '${s7}/nokeys')]\""
+rm -rf "${s7}"
 
 # --- gpu_tuned_verify_consumer_configure ---
 if ! command -v cmake >/dev/null 2>&1 || ! command -v c++ >/dev/null 2>&1; then
