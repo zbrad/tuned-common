@@ -1176,6 +1176,31 @@ check "verify_toolkit: a PATH with only CUDA_HOME's nvcc is silent" 0 "-" "-" \
   "${lt} rtx40 cu999; gpu_tuned_check_toolkit_path"
 check "verify_toolkit: refuses to run before a toolkit is loaded" 1 "no toolkit loaded" "-" \
   "${pre}; gpu_tuned_verify_toolkit"
+# The branches the port to Python must keep (recorded against the bash version first, 2026-12-12).
+mkdir -p "${tk}/nonvcc/bin" "${tk}/noexec/bin" "${tk}/norel/bin" "${tk}/nonccl" "${tk}/nodpkg"
+printf '#!/bin/sh\necho "Cuda compilation tools, release 99.9, V99.9.1"\n' > "${tk}/noexec/bin/nvcc"
+printf '#!/bin/sh\necho "no version here"\n' > "${tk}/norel/bin/nvcc"; chmod +x "${tk}/norel/bin/nvcc"
+printf '#!/bin/sh\nexit 1\n' > "${tk}/nonccl/dpkg-query"; chmod +x "${tk}/nonccl/dpkg-query"
+for t in grep head awk readlink python3 python3.14 python3.15; do
+    p="$(command -v "${t}")" && ln -sf "${p}" "${tk}/nodpkg/${t}"
+done
+vt() { printf "TOOLKIT_ID=cu999 TOOLKIT_CUDA_HOME='%s' CUDA_HOME='%s' TOOLKIT_NVCC_RELEASE=99.9 %s" "$1" "$1" "$2"; }
+check "verify_toolkit: a CUDA_HOME other than the toolkit's is refused" 1 "CUDA_HOME is '/elsewhere', expected .*cuda-99\\.9" "-" \
+  "${lt} rtx40 cu999; CUDA_HOME=/elsewhere gpu_tuned_verify_toolkit"
+check "verify_toolkit: a missing nvcc means the toolkit is not installed" 1 "nonvcc/bin/nvcc not found; toolkit cu999 is not installed" "-" \
+  "${pre}; $(vt "${tk}/nonvcc" "PATH='${tk}/nonvcc/bin':\$PATH") gpu_tuned_verify_toolkit"
+check "verify_toolkit: an nvcc that is not executable counts as missing" 1 "noexec/bin/nvcc not found" "-" \
+  "${pre}; $(vt "${tk}/noexec" "PATH='${tk}/noexec/bin':\$PATH") gpu_tuned_verify_toolkit"
+check "verify_toolkit: an nvcc that prints no release is a mismatch" 1 "reports release '', toolkit cu999 declares 99\\.9" "-" \
+  "${pre}; $(vt "${tk}/norel" "PATH='${tk}/norel/bin':\$PATH") gpu_tuned_verify_toolkit"
+check "verify_toolkit: no libnccl2 installed is rejected" 1 "libnccl2 is 'not installed', toolkit cu999 declares 1\\.0-1" "-" \
+  "${lt} rtx40 cu999; PATH='${tk}/nonccl':\$PATH gpu_tuned_verify_toolkit"
+check "verify_toolkit: no dpkg-query is a warning, and the OK line still names the NCCL" 0 "WARNING: .*dpkg-query not found; NCCL 1\\.0-1 not checked" "^OK: toolkit cu999: nvcc 99\\.9 at .*cuda-99\\.9, libnccl2 1\\.0-1$" \
+  "${lt} rtx40 cu999; PATH=\"\${CUDA_HOME}/bin:${tk}/nodpkg\" gpu_tuned_verify_toolkit"
+check "verify_toolkit: no TOOLKIT_NCCL_VERSION checks no NCCL" 0 "-" "^OK: toolkit cu999: nvcc 99\\.9 at [^,]*$" \
+  "${pre}; $(vt "${tk}/cuda-99.9" "PATH='${tk}/cuda-99.9/bin':\$PATH") gpu_tuned_verify_toolkit"
+check "verify_toolkit: the OK line is on stdout and nothing else is" 0 "-" "^1$" \
+  "${lt} rtx40 cu999; PATH='${tk}/fakebin':\$PATH gpu_tuned_verify_toolkit | wc -l | tr -d ' '"
 printf '%s\n' "	libcudart.so.99 => ${tk}/cuda-99.9/lib/libcudart.so.99 (0x1)" "	libc.so.6 => /lib/libc.so.6 (0x2)" > "${tk}/ldd.good"
 printf '%s\n' "	libcudart.so.99 => ${tk}/cuda-98.0/lib/libcudart.so.99 (0x1)" > "${tk}/ldd.bad"
 mkdir -p "${tk}/cuda-99.9/lib"; : > "${tk}/cuda-99.9/lib/libcudart.so.99"; : > "${tk}/cuda-98.0/lib/libcudart.so.99"
