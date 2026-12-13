@@ -9,7 +9,9 @@ old heredocs and this module read 400 real ELF files on a GB10 node identically.
 from io import StringIO
 from json import loads
 from pathlib import Path
+from shutil import which
 from struct import pack
+from subprocess import run
 
 from pytest import mark, raises
 
@@ -283,3 +285,44 @@ def test_command_verify_build_info_ok_line_and_refusals(tmp_path: Path) -> None:
     rc, out, err = _run("verify-build-info", str(elf), "other", "1.0")
     assert (rc, out) == (1, "")
     assert err.startswith(f"{fn}{elf} has no .other_build_info section -- ")
+
+
+_TOOLS = which("gcc") is not None and which("objcopy") is not None
+
+
+def _shared_object(path: Path) -> Path:
+    """A real shared object at <path>, built by gcc, for objcopy to rewrite."""
+    source = path.with_suffix(".c")
+    source.write_text("int f(void){return 1;}\n", encoding="utf-8")
+    run(["gcc", "-shared", "-fPIC", str(source), "-o", str(path)], check=True)
+    return path
+
+
+@mark.skipif(not _TOOLS, reason="needs gcc and objcopy")
+def test_embed_replaces_the_stamp_and_reads_back(tmp_path: Path) -> None:
+    """A second embed replaces the first; a non-ELF file is False, not a raise."""
+    lib = _shared_object(tmp_path / "liba.so")
+    assert BuildInfo.embed(lib, BuildInfo.json_text(["release=r1"]))
+    assert BuildInfo.embed(lib, BuildInfo.json_text(["release=r2"]))
+    assert loads(BuildInfo.read(lib))["release"] == "r2"
+    text = tmp_path / "note.so"
+    text.write_text("text\n", encoding="utf-8")
+    assert not BuildInfo.embed(text, "{}")
+
+
+@mark.skipif(not _TOOLS, reason="needs gcc and objcopy")
+def test_command_stamp_lib_json_refuses_before_embedding(tmp_path: Path) -> None:
+    """A bad field is the JSON writer's error, and the file is left unstamped."""
+    lib = _shared_object(tmp_path / "libb.so")
+    rc, out, err = _run(
+        "stamp-lib-json", "", str(lib), "release=r1", "variant=v", "release=r2"
+    )
+    assert (rc, out) == (1, "")
+    assert err == (
+        "ERROR: gpu_tuned_build_info_json: duplicate or conflicting field release.\n"
+    )
+    with raises(ValueError):
+        BuildInfo.read(lib)
+    assert _run(
+        "stamp-lib-json", "", str(lib), "release=r1", "variant=v", "cuda.tag=c"
+    ) == (0, "", "")

@@ -36,6 +36,12 @@ Commands (the bash function each serves):
     build-info-full <upstream-ref> [<name[:type]=value>...]
                                              gpu_tuned__build_info_full (errors as
                                              gpu_tuned_build_info_json, as before)
+    embed-build-info-json <upstream-ref> <elf> [<name[:type]=value>...]
+                                             gpu_tuned_embed_build_info_json
+    stamp-lib-json <upstream-ref> <elf> [<name[:type]=value>...]
+                                             gpu_tuned_stamp_lib_json (the embed and
+                                             the read-back of release, variant and
+                                             cuda.tag; bash keeps the rest)
     git-provenance <fork-url> <build-info-tag> <upstream-ref>
                                              gpu_tuned_git_provenance
     verify-build-info <file> <package> <version> [<section>]
@@ -195,6 +201,18 @@ class ShellCommands:
                 1,
                 _ANY,
                 self.build_info_full,
+            ),
+            "embed-build-info-json": (
+                "gpu_tuned_embed_build_info_json",
+                2,
+                _ANY,
+                self.embed_build_info_json,
+            ),
+            "stamp-lib-json": (
+                "gpu_tuned_stamp_lib_json",
+                2,
+                _ANY,
+                self.stamp_lib_json,
             ),
             "git-provenance": (
                 "gpu_tuned_git_provenance",
@@ -557,7 +575,10 @@ class ShellCommands:
         A given field drops the automatic one of the same name (the part before the
         first ":" or "="); the given ones come first, as in bash.
         """
-        upstream_ref, given = args[0], args[1:]
+        self._print(self._full_json(args[0], args[1:]))
+
+    def _full_json(self, upstream_ref: str, given: list[str]) -> str:
+        """build_info_full's object; a bad field is gpu_tuned_build_info_json's error."""
         names = {field.split("=", 1)[0].split(":", 1)[0] for field in given}
         auto = [
             line
@@ -566,9 +587,51 @@ class ShellCommands:
         ]
         built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
-            self._print(BuildInfo.json_text([*given, *auto, f"built={built}"]))
+            return BuildInfo.json_text([*given, *auto, f"built={built}"])
         except ValueError as error:
-            raise _Refused(str(error)) from None
+            self._stderr.write(f"ERROR: gpu_tuned_build_info_json: {error}.\n")
+            raise _Refused("") from None
+
+    def embed_build_info_json(self, args: list[str]) -> None:
+        """Stamp <elf> with build_info_full's object; objcopy's error on failure."""
+        upstream_ref, target, given = args[0], args[1], args[2:]
+        if not isfile(target):
+            raise _Refused(f"{target or '<none>'} is not a file")
+        self._embed(Path(target), self._full_json(upstream_ref, given))
+
+    def stamp_lib_json(self, args: list[str]) -> None:
+        """Embed the stamp, then read back release, variant and cuda.tag.
+
+        The expected values are the given fields of those names, as bash passed the
+        same variables to both. The read-back errors name the functions bash called.
+        """
+        upstream_ref, elf, given = args[0], Path(args[1]), args[2:]
+        self._embed(elf, self._full_json(upstream_ref, given))
+        wanted = ("release=", "variant=", "cuda.tag=")
+        expected = [
+            next((field for field in given if field.startswith(name)), name)
+            for name in wanted
+        ]
+        try:
+            text = BuildInfo.read(elf)
+        except (OSError, ValueError) as error:
+            self._stderr.write(f"ERROR: gpu_tuned_read_build_info: {error}.\n")
+            raise _Refused("") from None
+        problems = BuildInfo.mismatches(text, expected)
+        for problem in problems:
+            self._stderr.write(f"ERROR: gpu_tuned_verify_build_info_json: {problem}.\n")
+        if problems:
+            raise _Refused("")
+
+    def _embed(self, target: Path, text: str) -> None:
+        """BuildInfo.embed, failing silently (objcopy has said why) as bash did."""
+        self._stderr.flush()
+        try:
+            embedded = BuildInfo.embed(target, text)
+        except OSError as error:
+            raise _Refused(f"cannot run objcopy ({error})") from None
+        if not embedded:
+            raise _Refused("")
 
     def git_provenance(self, args: list[str]) -> None:
         """The provenance line, no newline; never fails."""

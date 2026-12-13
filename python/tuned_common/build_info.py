@@ -4,7 +4,8 @@ Port of the three Python heredocs in tuned-common.sh: gpu_tuned_build_info_json 
 object from name[:type]=value fields), gpu_tuned_read_build_info (the .tuned_build_info
 ELF section, or a legacy *_build_info text section wrapped as JSON) and
 gpu_tuned__verify_json_fields (expected field values). Since 2026-12-12 also gpu_tuned_verify_build_info,
-the text read-back of a named section (section_name, section_text). The logic is the heredocs'
+the text read-back of a named section (section_name, section_text). Since 2026-12-13 (phase 3 E1)
+also the embedding itself (embed), which ran objcopy from gpu_tuned_embed_build_info_json. The logic is the heredocs'
 own, so the stamp is byte-identical; what changed is that every failure is a ValueError
 with a message, where the heredocs let a short file, a section that is not JSON or a
 non-integer expected value end in a traceback.
@@ -20,6 +21,8 @@ from re import compile as re_compile
 from re import fullmatch, search
 from struct import error as StructError
 from struct import unpack_from
+from subprocess import DEVNULL, run
+from tempfile import TemporaryDirectory
 from typing import Optional, Union
 
 logger = getLogger(__name__)
@@ -79,6 +82,31 @@ class BuildInfo:
                 raise ValueError(f"duplicate or conflicting field {name}")
             node[parts[-1]] = value
         return dumps(obj, ensure_ascii=True, separators=(",", ":"))
+
+    @staticmethod
+    def embed(path: Path, text: str) -> bool:
+        """Put <text> and a newline in <path>'s .tuned_build_info, replacing any old one.
+
+        objcopy does the rewrite, as in bash: removing an earlier section quietly, then
+        adding the new one with objcopy's own error on stderr. False when that fails.
+
+        Raises:
+            OSError: objcopy cannot be run.
+        """
+        with TemporaryDirectory() as work:
+            stamp = Path(work, "stamp.json")
+            stamp.write_text(f"{text}\n", encoding="utf-8")
+            run(
+                ["objcopy", "--remove-section", SECTION, str(path)],
+                stdout=DEVNULL,
+                stderr=DEVNULL,
+                check=False,
+            )
+            added = run(
+                ["objcopy", "--add-section", f"{SECTION}={stamp}", str(path)],
+                check=False,
+            )
+        return added.returncode == 0
 
     @staticmethod
     def read(path: Path) -> str:

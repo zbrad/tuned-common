@@ -610,16 +610,10 @@ gpu_tuned__build_info_full() {
 # the arguments plus the checkout's git fields and a UTC "built" time (arguments win over the automatic
 # fields). Replaces any earlier .tuned_build_info section, so it is idempotent. A caller-given field
 # `fork.url=` overrides the origin URL. Run it from inside the repo, like the older stamp.
+# Python since 2026-12-13: tuned_common.shell_commands (embed-build-info-json, on BuildInfo.embed, which still runs
+# objcopy); the text above is its specification.
 gpu_tuned_embed_build_info_json() {
-    local target="${1:-}" tmp json
-    shift || true
-    [ -f "${target}" ] || { echo "ERROR: gpu_tuned_embed_build_info_json: ${target:-<none>} is not a file." >&2; return 1; }
-    json="$(gpu_tuned__build_info_full "$@")" || return 1
-    tmp="$(mktemp)"
-    printf '%s\n' "${json}" > "${tmp}"
-    objcopy --remove-section .tuned_build_info "${target}" 2>/dev/null || true
-    objcopy --add-section .tuned_build_info="${tmp}" "${target}" || { rm -f "${tmp}"; return 1; }
-    rm -f "${tmp}"
+    _gpu_tuned_py embed-build-info-json "${GPU_TUNED_UPSTREAM_REF:-}" "$@"
 }
 
 # gpu_tuned_write_build_info_json <out-file> [name[:type]=value]... -- the same JSON object as
@@ -1922,17 +1916,18 @@ gpu_tuned_select_toolkit() {
 # environment (GPU_TUNED_VARIANT/HW_LABEL/CUDA_ARCH, CUDA_TAG/CUDA_VER, the toolkit's nvcc version) plus any extra
 # name=value fields (deps.*), then verify release, variant and cuda.tag read back. Run after the last rewrite of the
 # file (patchelf drops nothing, but re-verify with gpu_tuned_verify_build_info_json after a rename). rc 1 loudly.
+# Since 2026-12-13 (phase 3 E1) the embed and the read-back are one Python call (stamp-lib-json), where they were
+# three; the argument check, the legacy removal and nvcc stay in bash, so a set -e caller still stops at a missing nvcc.
 gpu_tuned_stamp_lib_json() {
     local elf="${1:-}" package="${2:-}" release="${3:-}" legacy="${4:-}" nvcc_full
     shift $(( $# < 4 ? $# : 4 ))
     [ -f "${elf}" ] && [ -n "${package}" ] && [ -n "${release}" ] || { echo "ERROR: gpu_tuned_stamp_lib_json: need <elf> <package> <release-tag> [legacy-section] [name=value...]" >&2; return 1; }
     [ -z "${legacy}" ] || objcopy --remove-section "${legacy}" "${elf}" || return 1
     nvcc_full="$("${CUDA_HOME}/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release [0-9.]*, V\([0-9.]*\).*/\1/p' | head -1)"
-    gpu_tuned_embed_build_info_json "${elf}" \
+    _gpu_tuned_py stamp-lib-json "${GPU_TUNED_UPSTREAM_REF:-}" "${elf}" \
         "package=${package}" "component=$(basename "${elf}")" "release=${release}" "variant=${GPU_TUNED_VARIANT}" \
         "hardware=${GPU_TUNED_HW_LABEL}" "arch=sm_${GPU_TUNED_CUDA_ARCH}" \
-        "cuda.tag=${CUDA_TAG}" "cuda.version=${CUDA_VER}" "cuda.nvcc=${nvcc_full:-unknown}" "$@" || return 1
-    gpu_tuned_verify_build_info_json "${elf}" "release=${release}" "variant=${GPU_TUNED_VARIANT}" "cuda.tag=${CUDA_TAG}"
+        "cuda.tag=${CUDA_TAG}" "cuda.version=${CUDA_VER}" "cuda.nvcc=${nvcc_full:-unknown}" "$@"
 }
 
 # gpu_tuned_audit_deps <wheel> <log-file> -- the dependency audit of a wheel (H9). Audits the Python packages that
