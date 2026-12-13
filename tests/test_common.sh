@@ -805,6 +805,34 @@ check "ignore_pip_prefixes: a package without CMake config is not listed" 0 "-" 
 mkdir -p "${ip}/venv/lib/python3.14/site-packages/pkgV/lib/cmake/v" "${ip}/venv/lib/python3.14/site-packages/pkgW/include"
 check "ignore_pip_prefixes: an active VIRTUAL_ENV's site-packages and CMake-shipping packages are listed too" 0 "-" "^${ip}/venv/lib/python3.14/site-packages;${ip}/venv/lib/python3.14/site-packages/pkgV$" "HOME='${ip}/empty' VIRTUAL_ENV='${ip}/venv' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\" | tr ';' '\\n' | paste -sd';'"
 check "ignore_pip_prefixes: no user site-packages prints nothing" 0 "-" "^\\[\\]$" "echo \"[\$(HOME='${ip}/empty' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\")]\""
+# The glob details the Python port must keep (recorded against the bash version first, 2026-12-12): entries in the
+# locale's collation order, symlinked package dirs followed, hidden ones and plain files skipped, and any existing
+# name lib*/cmake or share/cmake (a file, even a broken symlink) counting as CMake config, as compgen -G sees it.
+eg="${ip}/edge/.local/lib"
+for py in python3.12 python3.14; do
+    sp="${eg}/${py}/site-packages"
+    mkdir -p "${sp}/a/lib64/cmake" "${sp}/B/share/cmake" "${sp}/_x/libfoo" "${sp}/pkg-1/lib" "${sp}/pkg_2/libz" \
+        "${sp}/Zed/share" "${sp}/real/lib/cmake" "${sp}/.hid/lib/cmake" "${sp}/none/include"
+    : > "${sp}/pkg-1/lib/cmake"; : > "${sp}/Zed/share/cmake"; : > "${sp}/afile"
+    ln -s /nonexistent "${sp}/pkg_2/libz/cmake"; ln -s real "${sp}/linkdir"; ln -s nowhere "${sp}/broken"
+done
+mkdir -p "${eg}/pythonX"; : > "${eg}/python3.99"
+want_en="$(for py in python3.12 python3.14; do printf '%s;' "${eg}/${py}/site-packages"; for n in a B linkdir pkg-1 pkg_2 real Zed; do printf '%s;' "${eg}/${py}/site-packages/${n}"; done; done)"
+want_c="$(for py in python3.12 python3.14; do printf '%s;' "${eg}/${py}/site-packages"; for n in B Zed a linkdir pkg-1 pkg_2 real; do printf '%s;' "${eg}/${py}/site-packages/${n}"; done; done)"
+if locale -a 2>/dev/null | grep -qix 'en_US.utf8'; then
+    check "ignore_pip_prefixes: entries come in the locale's collation order (en_US.UTF-8)" 0 "-" "^${want_en%;}\$" \
+      "LC_ALL=en_US.UTF-8 HOME='${ip}/edge' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\"; echo"
+else
+    skip "ignore_pip_prefixes: entries come in the locale's collation order (en_US.UTF-8)" "en_US.UTF-8 locale not installed; NOT verified on this machine"
+fi
+check "ignore_pip_prefixes: entries come in byte order under LC_ALL=C" 0 "-" "^${want_c%;}\$" \
+  "LC_ALL=C HOME='${ip}/edge' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\"; echo"
+check "ignore_pip_prefixes: the output has no trailing newline" 0 "-" "^0\$" \
+  "HOME='${ip}/edge' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\" | wc -l | tr -d ' '"
+check "ignore_pip_prefixes: the home site-packages come before the venv's" 0 "-" "^${ip}/home/[^;]*(;${ip}/home/[^;]*)*;${ip}/venv/" \
+  "HOME='${ip}/home' VIRTUAL_ENV='${ip}/venv' bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\"; echo"
+check "ignore_pip_prefixes: an unset HOME and VIRTUAL_ENV print nothing" 0 "-" "^\\[\\]\$" \
+  "echo \"[\$(env -u HOME -u VIRTUAL_ENV bash -c \"source '${LIB}'; gpu_tuned_cmake_ignore_pip_prefixes\")]\""
 mkdir -p "${ip}/home/.local/lib/python3.14/site-packages/librmm_cu13-1.0.dist-info"
 printf 'pkgA/lib64/cmake/a/a.cmake,,\n' > "${ip}/home/.local/lib/python3.14/site-packages/librmm_cu13-1.0.dist-info/RECORD"
 check "warn_pip_cmake_packages: names the wheel and the uninstall command" 0 "pip uninstall -y librmm_cu13$" "-" "HOME='${ip}/home' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\""
