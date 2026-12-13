@@ -1,7 +1,8 @@
 """Checks that a built library loads its CUDA libraries from the toolkit it targets.
 
 Port of gpu_tuned_assert_versioned_runpath and gpu_tuned_verify_toolkit_libs from
-tuned-common.sh (2026-12-12), with their messages. The same tools run, found on PATH as
+tuned-common.sh (2026-12-12), with their messages, and gpu_tuned_verify_resolves_in
+(resolves_in, slice 7). The same tools run, found on PATH as
 bash found them: `readelf -d` (its own errors still reach stderr) and `ldd` under
 LD_LIBRARY_PATH=<toolkit lib dir> (its errors are dropped, as bash's 2>/dev/null did).
 """
@@ -10,7 +11,7 @@ from logging import getLogger
 from os import environ
 from os.path import dirname, isdir, realpath
 from re import DOTALL, match, search, split
-from subprocess import DEVNULL, PIPE
+from subprocess import DEVNULL, PIPE, STDOUT
 from subprocess import run as run_process
 from typing import Optional
 
@@ -70,7 +71,7 @@ class LoaderCheck:
             lib = fields[arrow + 1] if 0 <= arrow < len(fields) - 1 else ""
             if not lib.startswith("/"):
                 continue
-            real = LoaderCheck._readlink_f(lib)
+            real = LoaderCheck.readlink_f(lib)
             outside = not real.startswith(f"{cuda_home}/")
             if search(r"^lib(cudart|cublas|cublasLt)\.so", name) and outside:
                 errors.append(
@@ -85,6 +86,62 @@ class LoaderCheck:
         return errors
 
     @staticmethod
+    def resolves_in(
+        directory: str, elf: str, patterns: list[str], extra: str
+    ) -> list[str]:
+        """gpu_tuned_verify_resolves_in: each library <patterns> names resolves in <directory>.
+
+        ldd runs with <directory>/lib and <directory>/lib64 (then <extra>, when set)
+        first on LD_LIBRARY_PATH, its stderr merged as bash's 2>&1 did. Each pattern
+        (a regular expression) is matched against the first field of each ldd line
+        (the library name), and the first matching line must hold "=> <directory>/".
+        A failing or missing ldd lists nothing.
+
+        Returns:
+            One ERROR line per pattern that fails; [] when all resolve inside.
+        """
+        path = f"{directory}/lib:{directory}/lib64" + (f":{extra}" if extra else "")
+        try:
+            listing = run_process(
+                ["ldd", elf],
+                stdout=PIPE,
+                stderr=STDOUT,
+                env={**environ, "LD_LIBRARY_PATH": path},
+                check=False,
+            ).stdout
+        except OSError:
+            listing = b""
+        text = listing.decode("utf-8", "replace").rstrip("\n")
+        lines = text.split("\n") if text else []
+        name_of = elf.rsplit("/", 1)[-1]
+        fn = "ERROR: gpu_tuned_verify_resolves_in"
+        errors = []
+        for pattern in patterns:
+            line = next(
+                (
+                    line
+                    for line in lines
+                    if search(pattern, LoaderCheck._first_field(line)) is not None
+                ),
+                None,
+            )
+            if line is None:
+                errors.append(
+                    f"{fn}: {name_of} does not list a library matching '{pattern}'."
+                )
+            elif f"=> {directory}/" not in line:
+                errors.append(
+                    f"{fn}: {name_of}: '{pattern}' resolves outside {directory}: {line}"
+                )
+        return errors
+
+    @staticmethod
+    def _first_field(line: str) -> str:
+        """awk's $1: the first run of characters between spaces and tabs."""
+        fields = [part for part in split(r"[ \t]+", line) if part]
+        return fields[0] if fields else ""
+
+    @staticmethod
     def _lines(output: bytes, keep_unterminated: bool) -> list[bytes]:
         """<output>'s lines. sed reads an unterminated last line (keep it); bash's
         `while IFS= read -r` does not (drop it)."""
@@ -94,7 +151,7 @@ class LoaderCheck:
         return lines
 
     @staticmethod
-    def _readlink_f(path: str) -> str:
+    def readlink_f(path: str) -> str:
         """What `readlink -f` prints: "" when a directory on the way does not exist."""
         real = realpath(path)
         return real if isdir(dirname(real)) else ""

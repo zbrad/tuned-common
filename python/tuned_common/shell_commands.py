@@ -35,6 +35,14 @@ Commands (the bash function each serves):
     read-build-info <elf>                    gpu_tuned_read_build_info
     verify-build-info <file> <package> <version> [<section>]
                                              gpu_tuned_verify_build_info
+    verify-resolves-in <ld-extra> [<dir> <elf> <lib-regex>...]
+                                             gpu_tuned_verify_resolves_in
+    verify-pin-honored <package> <pinned-dir> <actual-dir>
+                                             gpu_tuned_verify_pin_honored
+    assert-cmake-cache-consistent <build-dir> <cuda-home> <source-dir>
+                                             gpu_tuned_assert_cmake_cache_consistent
+    verify-no-pip-cmake-deps <cache> <ignored-prefixes>
+                                             gpu_tuned_verify_no_pip_cmake_deps
     verify-json-fields <json> [<name[:type]=expected>...]
                                             gpu_tuned__verify_json_fields
     audit-report-reqs <report.json> <wheel>  gpu_tuned_audit_deps, what to audit
@@ -81,6 +89,7 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 from collections.abc import Callable
 from json import loads
 from logging import getLogger
+from os.path import isdir, isfile
 from pathlib import Path
 from platform import system
 from shlex import quote
@@ -90,6 +99,7 @@ from sys import stdout as sys_stdout
 from typing import TextIO
 
 from tuned_common.build_info import BuildInfo
+from tuned_common.cmake_cache import CMakeCache
 from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
 from tuned_common.cuda_check import CudaCheck
@@ -178,6 +188,30 @@ class ShellCommands:
                 3,
                 4,
                 self.verify_build_info,
+            ),
+            "verify-resolves-in": (
+                "gpu_tuned_verify_resolves_in",
+                1,
+                _ANY,
+                self.verify_resolves_in,
+            ),
+            "verify-pin-honored": (
+                "gpu_tuned_verify_pin_honored",
+                3,
+                3,
+                self.verify_pin_honored,
+            ),
+            "assert-cmake-cache-consistent": (
+                "gpu_tuned_assert_cmake_cache_consistent",
+                3,
+                3,
+                self.assert_cmake_cache_consistent,
+            ),
+            "verify-no-pip-cmake-deps": (
+                "gpu_tuned_verify_no_pip_cmake_deps",
+                2,
+                2,
+                self.verify_no_pip_cmake_deps,
             ),
             "verify-json-fields": (
                 "gpu_tuned_verify_build_info_json",
@@ -506,6 +540,49 @@ class ShellCommands:
                 f"version '{version}' -- wrong/stale binary shipped"
             )
         self._print(f"OK: {file}'s {section} section: {content}")
+
+    def verify_resolves_in(self, args: list[str]) -> None:
+        """Each <lib-regex> of <elf> must resolve inside <dir> (ldd, package first)."""
+        extra, rest = args[0], args[1:]
+        directory = rest[0] if rest else ""
+        elf = rest[1] if len(rest) > 1 else ""
+        if not isdir(directory) or not isfile(elf) or len(rest) < 3:
+            raise _Refused(
+                f"need <dir> <elf> <lib-regex>... (got dir='{directory}' elf='{elf}')"
+            )
+        errors = LoaderCheck.resolves_in(directory, elf, rest[2:], extra)
+        self._say([(ERR, error) for error in errors])
+        if errors:
+            raise _Refused("")
+
+    def verify_pin_honored(self, args: list[str]) -> None:
+        """CMake must have used the pinned directory; print the OK line."""
+        package, pinned, actual = args
+        errors = CMakeCache.pin_override(package, pinned, actual)
+        if errors is not None:
+            self._say([(ERR, error) for error in errors])
+            raise _Refused("")
+        if pinned:
+            self._print(
+                f"OK: {package} used the explicitly pinned directory ({actual})"
+            )
+
+    def assert_cmake_cache_consistent(self, args: list[str]) -> None:
+        """Refuse a cache configured for another toolkit or source tree."""
+        problem = CMakeCache.inconsistency(*args)
+        if problem is not None:
+            self._say([(ERR, problem)])
+            raise _Refused("")
+
+    def verify_no_pip_cmake_deps(self, args: list[str]) -> None:
+        """Refuse cache entries that resolved into an ignored pip prefix."""
+        cache, ignored = Path(args[0]), args[1]
+        if not args[0] or not cache.is_file():
+            raise _Refused(f"no such cache file: {args[0]}", end="")
+        errors = CMakeCache.pip_entries(cache, ignored)
+        self._say([(ERR, error) for error in errors])
+        if errors:
+            raise _Refused("")
 
     def verify_json_fields(self, args: list[str]) -> None:
         """Require each name[:type]=expected field; one error line per wrong field."""

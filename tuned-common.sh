@@ -826,25 +826,9 @@ gpu_tuned_check_release_tag() {
 # a test binary built against the build tree still shows whether the package's copy is picked.
 # Fails loudly naming the library and where it resolved. Extra LD_LIBRARY_PATH entries (the
 # toolkit's) may be passed in GPU_TUNED_SMOKE_LD_EXTRA.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-resolves-in, on LoaderCheck.resolves_in); the text above is its specification.
 gpu_tuned_verify_resolves_in() {
-    local dir="${1:-}" elf="${2:-}" re resolved line rc=0
-    shift 2 || true
-    if [[ ! -d "${dir}" || ! -f "${elf}" || $# -eq 0 ]]; then
-        echo "ERROR: gpu_tuned_verify_resolves_in: need <dir> <elf> <lib-regex>... (got dir='${dir}' elf='${elf}')." >&2
-        return 1
-    fi
-    resolved="$(LD_LIBRARY_PATH="${dir}/lib:${dir}/lib64${GPU_TUNED_SMOKE_LD_EXTRA:+:${GPU_TUNED_SMOKE_LD_EXTRA}}" ldd "${elf}" 2>&1)" || true
-    for re in "$@"; do
-        line="$(printf '%s\n' "${resolved}" | RE="${re}" awk '$1 ~ ENVIRON["RE"] {print; exit}')"
-        if [[ -z "${line}" ]]; then
-            echo "ERROR: gpu_tuned_verify_resolves_in: ${elf##*/} does not list a library matching '${re}'." >&2
-            rc=1
-        elif [[ "${line}" != *"=> ${dir}/"* ]]; then
-            echo "ERROR: gpu_tuned_verify_resolves_in: ${elf##*/}: '${re}' resolves outside ${dir}: ${line}" >&2
-            rc=1
-        fi
-    done
-    return "${rc}"
+    _gpu_tuned_py verify-resolves-in "${GPU_TUNED_SMOKE_LD_EXTRA:-}" "$@"
 }
 
 # gpu_tuned_newest_release_tag <variant> <cuda-tag> -- reads release tags on stdin (one per line, in any order) and
@@ -1803,43 +1787,18 @@ gpu_tuned_warn_pip_cmake_packages() {
     return 0
 }
 
-# gpu_tuned__nvtx3_from_pip <cache> <ignore-list> -- true if the cache's nvtx3_DIR is under an ignored pip prefix.
-gpu_tuned__nvtx3_from_pip() {
-    local v p
-    v="$(grep -E '^nvtx3_DIR:[A-Z]+=' "${1}" | head -1)"; v="${v#*=}"
-    while IFS= read -r p; do
-        [ -n "${p}" ] || continue
-        case "${v}" in "${p}"|"${p}"/*) return 0 ;; esac
-    done < <(printf '%s\n' "${2}" | tr ';' '\n')
-    return 1
-}
-
 # gpu_tuned_verify_no_pip_cmake_deps <CMakeCache.txt> -- fail (rc 1, names each entry) if any *_DIR or
 # *_ROOT entry of a build's CMake cache points into a user-site pip prefix (see
 # gpu_tuned_cmake_ignore_pip_prefixes). The ignore list should make that impossible, so this is the
 # check that it did: a dependency (nvtx3, rmm ...) resolved from a stock wheel is not fetched, so it is
 # missing from the package built from this tree. Run it after configure; a stale cache from before the
 # ignore list is caught too (the entry must be unset with -U<var>).
+# Python since 2026-12-12: tuned_common.shell_commands (verify-no-pip-cmake-deps, on CMakeCache.pip_entries, which also
+# took over gpu_tuned__nvtx3_from_pip); the text above is its specification. The prefixes still come from
+# gpu_tuned_cmake_ignore_pip_prefixes, which globs the user's site-packages here. SWIG_DIR is the data directory of the
+# code generator (the build venv's swig wheel): nothing from it is linked or shipped, so it is not a dependency.
 gpu_tuned_verify_no_pip_cmake_deps() {
-    local cache="${1:-}" ign p line bad=0
-    [ -f "${cache}" ] || { echo "ERROR: gpu_tuned_verify_no_pip_cmake_deps: no such cache file: ${cache}" >&2; return 1; }
-    ign="$(gpu_tuned_cmake_ignore_pip_prefixes)"
-    [ -n "${ign}" ] || return 0
-    while IFS= read -r line; do
-        while IFS= read -r p; do
-            [ -n "${p}" ] || continue
-            case "${line#*=}" in "${p}"|"${p}"/*) echo "ERROR: CMake resolved ${line%%:*} from a pip wheel: ${line#*=}" >&2; bad=1; break ;; esac
-        done < <(printf '%s\n' "${ign}" | tr ';' '\n')
-    # SWIG_DIR is the data directory of the code generator (the build venv's swig wheel, pinned in the requirements):
-    # nothing from it is linked or shipped, so it is not a dependency of the package.
-    done < <(grep -E '^[A-Za-z0-9_]+_(DIR|ROOT):[A-Z]+=' "${cache}" | grep -vE '^(CMAKE_|SWIG_DIR:)')
-    if grep -qE '^nvtx3_DIR:[A-Z]+=' "${cache}" && [ "${bad}" -ne 0 ] && gpu_tuned__nvtx3_from_pip "${cache}" "${ign}"; then
-        echo "  nvtx3: this is NOT the tuned copy. The fleet fetches nvtx3 at the pinned rapids-cmake, builds and tests against" >&2
-        echo "  that copy and ships it in the package. The wheel's copy is unpinned, untested here and unaligned with the rest of" >&2
-        echo "  the tree; an equal version number (both 3.2.0 when this was written) does not show the contents match." >&2
-    fi
-    [ "${bad}" -eq 0 ] || echo "  Remove the wheel (see gpu_tuned_warn_pip_cmake_packages) and reconfigure with -U<var> for each entry above." >&2
-    return "${bad}"
+    _gpu_tuned_py verify-no-pip-cmake-deps "${1:-}" "$(gpu_tuned_cmake_ignore_pip_prefixes)"
 }
 
 # gpu_tuned_verify_consumer_configure <package-dir> <cmake-package>... -- prove the package is usable by a
@@ -1963,19 +1922,11 @@ gpu_tuned_on_err() {
 
 # gpu_tuned_assert_cmake_cache_consistent <cmake-build-dir>: fail if an existing CMake cache was
 # configured for another toolkit or another source tree (it would silently keep them).
+# Python since 2026-12-12: tuned_common.shell_commands (assert-cmake-cache-consistent, on CMakeCache.inconsistency); the
+# text above is its specification. CUDA_HOME and the source tree go as arguments (they may not be exported).
 gpu_tuned_assert_cmake_cache_consistent() {
-    local cache="${1}/CMakeCache.txt" cached
-    [[ -f "${cache}" ]] || return 0
-    cached="$(sed -n 's/^CMAKE_CUDA_COMPILER:FILEPATH=//p' "${cache}" | head -1)"
-    if [[ -n "${cached}" && "${cached}" != "${CUDA_HOME}/bin/nvcc" ]]; then
-        echo "ERROR: ${cache} was configured with ${cached}, but CUDA_HOME=${CUDA_HOME}. Remove that tree first: rm -rf ${1}" >&2
-        return 1
-    fi
-    cached="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "${cache}" | head -1)"
-    if [[ -n "${cached}" && "${cached}" != "${GPU_TUNED_CMAKE_SOURCE_DIR:-${GPU_TUNED_REPO_ROOT}/cpp}" ]]; then
-        echo "ERROR: ${cache} was configured for source tree ${cached}, not ${GPU_TUNED_CMAKE_SOURCE_DIR:-${GPU_TUNED_REPO_ROOT}/cpp} -- looks copied from another checkout. Remove that tree first: rm -rf ${1}" >&2
-        return 1
-    fi
+    _gpu_tuned_py assert-cmake-cache-consistent "${1:-}" "${CUDA_HOME:-}" \
+        "${GPU_TUNED_CMAKE_SOURCE_DIR:-${GPU_TUNED_REPO_ROOT:-}/cpp}"
 }
 
 # gpu_tuned_verify_pin_honored <package-name> <pinned-dir> <actual-dir>
@@ -1996,21 +1947,10 @@ gpu_tuned_assert_cmake_cache_consistent() {
 # of surprising, silent drift this whole tuned-builds convention exists
 # to eliminate -- so this is unconditionally fatal, not a warning,
 # regardless of what the fallback happened to land on.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-pin-honored, on CMakeCache.pin_override); the text above is its
+# specification, and so is readlink -f's comparison: two paths under missing directories still compare equal.
 gpu_tuned_verify_pin_honored() {
-    local pkg_name="$1" pinned_dir="$2" actual_dir="$3"
-    if [[ -z "${pinned_dir}" ]]; then
-        return 0  # we never pinned this package -- nothing to verify
-    fi
-    if [[ "$(readlink -f "${pinned_dir}" 2>/dev/null)" != "$(readlink -f "${actual_dir}" 2>/dev/null)" ]]; then
-        echo "ERROR: explicit -D${pkg_name}_DIR=\"${pinned_dir}\" was silently overridden by CMake" >&2
-        echo "  (actually resolved to \"${actual_dir}\"). This means CUDA_HOME's own bundled" >&2
-        echo "  ${pkg_name} failed CMake's version check (PACKAGE_FIND_VERSION) and was rejected --" >&2
-        echo "  CMake does not surface this as its own warning or error, it just searches" >&2
-        echo "  elsewhere. Upgrade to a newer CUDA_HOME toolkit, or investigate why the pin" >&2
-        echo "  failed, rather than trusting whatever CMake's fallback search happened to find." >&2
-        return 1
-    fi
-    echo "OK: ${pkg_name} used the explicitly pinned directory (${actual_dir})"
+    _gpu_tuned_py verify-pin-honored "${1:-}" "${2:-}" "${3:-}"
 }
 
 # gpu_tuned_verify_cccl_toolkit_match <resolved-dir> <package-name>
