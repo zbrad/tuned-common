@@ -187,43 +187,16 @@ gpu_tuned_load_toolkit() {
 # libnccl2 package is exactly that version. A mismatched NCCL is the quiet
 # failure: apt holds one libnccl2 at a time, so a toolkit other than the one
 # it was built for would be bundled with a foreign NCCL.
+# Python since 2026-12-12: tuned_common.shell_commands (verify-toolkit, on ToolkitSpec.verify_install) checks the
+# loaded toolkit, CUDA_HOME, nvcc and NCCL, and prints the OK line; the PATH gate stays here (it tests what this shell
+# resolves) and runs after the NCCL check now, before the OK line is printed. The TOOLKIT_* values go as arguments:
+# gpu_tuned_load_toolkit sets them with eval and does not export them.
 gpu_tuned_verify_toolkit() {
-    if [[ -z "${TOOLKIT_ID:-}" ]]; then
-        echo "ERROR: gpu_tuned_verify_toolkit: no toolkit loaded (call gpu_tuned_load_toolkit first)." >&2
-        return 1
-    fi
-    if [[ "${CUDA_HOME:-}" != "${TOOLKIT_CUDA_HOME}" ]]; then
-        echo "ERROR: gpu_tuned_verify_toolkit: CUDA_HOME is '${CUDA_HOME:-}', expected ${TOOLKIT_CUDA_HOME}." >&2
-        return 1
-    fi
-    if [[ ! -x "${CUDA_HOME}/bin/nvcc" ]]; then
-        echo "ERROR: gpu_tuned_verify_toolkit: ${CUDA_HOME}/bin/nvcc not found; toolkit ${TOOLKIT_ID} is not installed." >&2
-        return 1
-    fi
-    local found
-    found="$("${CUDA_HOME}/bin/nvcc" --version 2>/dev/null | grep -oE 'release [0-9]+\.[0-9]+' | head -1 | awk '{print $2}' || true)"
-    if [[ "${found}" != "${TOOLKIT_NVCC_RELEASE}" ]]; then
-        echo "ERROR: gpu_tuned_verify_toolkit: ${CUDA_HOME}/bin/nvcc reports release '${found}', toolkit ${TOOLKIT_ID} declares ${TOOLKIT_NVCC_RELEASE}." >&2
-        return 1
-    fi
+    local ok
+    ok="$(_gpu_tuned_py verify-toolkit "${TOOLKIT_ID:-}" "${CUDA_HOME:-}" "${TOOLKIT_CUDA_HOME:-}" \
+        "${TOOLKIT_NVCC_RELEASE:-}" "${TOOLKIT_NCCL_VERSION:-}")" || return 1
     gpu_tuned_check_toolkit_path || return 1
-    if [[ -n "${TOOLKIT_NCCL_VERSION:-}" && "${TOOLKIT_NCCL_VERSION}" != none ]]; then
-        if ! command -v dpkg-query >/dev/null 2>&1; then
-            echo "WARNING: gpu_tuned_verify_toolkit: dpkg-query not found; NCCL ${TOOLKIT_NCCL_VERSION} not checked." >&2
-        else
-            local nccl
-            nccl="$(dpkg-query -W -f='${Version}' libnccl2 2>/dev/null || true)"
-            if [[ "${nccl}" != "${TOOLKIT_NCCL_VERSION}" ]]; then
-                echo "ERROR: gpu_tuned_verify_toolkit: libnccl2 is '${nccl:-not installed}', toolkit ${TOOLKIT_ID} declares ${TOOLKIT_NCCL_VERSION}." >&2
-                return 1
-            fi
-        fi
-    fi
-    if [[ "${TOOLKIT_NCCL_VERSION:-}" == none ]]; then
-        echo "OK: toolkit ${TOOLKIT_ID}: nvcc ${found} at ${CUDA_HOME}, no system NCCL (a pinned zbrad/nccl release is the only NCCL)"
-    else
-        echo "OK: toolkit ${TOOLKIT_ID}: nvcc ${found} at ${CUDA_HOME}${TOOLKIT_NCCL_VERSION:+, libnccl2 ${TOOLKIT_NCCL_VERSION}}"
-    fi
+    printf '%s\n' "${ok}"
 }
 
 # gpu_tuned_check_toolkit_path -- the PATH gate for the selected toolkit (called by gpu_tuned_verify_toolkit; scripts that

@@ -370,6 +370,126 @@ def test_toolkit_env_shell_code_in_file_is_refused_before_eval(
     assert "not a plain KEY=" in result.err
 
 
+@fixture
+def cuda_home(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
+    """A toolkit home whose nvcc says release 99.9, and dpkg-query saying 1.0-1."""
+    home = tmp_path / "cuda-99.9"
+    (home / "bin").mkdir(parents=True)
+    nvcc = home / "bin" / "nvcc"
+    nvcc.write_text(
+        '#!/bin/sh\necho "Cuda compilation tools, release 99.9, V99.9.1"\n',
+        encoding="utf-8",
+    )
+    nvcc.chmod(0o755)
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    dpkg = stubs / "dpkg-query"
+    dpkg.write_text('#!/bin/sh\nprintf "${FAKE_NCCL-1.0-1}"\n', encoding="utf-8")
+    dpkg.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stubs}:/usr/bin:/bin")
+    return home
+
+
+def test_verify_toolkit_matching_nvcc_and_nccl_prints_the_ok_line(
+    run: RunFn, cuda_home: Path
+) -> None:
+    """The OK line, alone, on stdout."""
+    result = run(
+        "verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "99.9", "1.0-1"
+    )
+    assert (result.rc, result.err) == (0, "")
+    assert (
+        result.out == f"OK: toolkit cu999: nvcc 99.9 at {cuda_home}, libnccl2 1.0-1\n"
+    )
+
+
+def test_verify_toolkit_nccl_none_says_there_is_no_system_nccl(
+    run: RunFn, cuda_home: Path
+) -> None:
+    """TOOLKIT_NCCL_VERSION=none skips dpkg and says so."""
+    result = run(
+        "verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "99.9", "none"
+    )
+    assert result.rc == 0
+    assert result.out.endswith(
+        ", no system NCCL (a pinned zbrad/nccl release is the only NCCL)\n"
+    )
+
+
+def test_verify_toolkit_no_toolkit_loaded_is_refused(run: RunFn) -> None:
+    """An empty TOOLKIT_ID: nothing was loaded."""
+    result = run("verify-toolkit", "", "", "", "", "")
+    assert (result.rc, result.out) == (1, "")
+    assert result.err == (
+        "ERROR: gpu_tuned_verify_toolkit: no toolkit loaded "
+        "(call gpu_tuned_load_toolkit first).\n"
+    )
+
+
+def test_verify_toolkit_other_cuda_home_is_refused(run: RunFn, cuda_home: Path) -> None:
+    """CUDA_HOME must be the toolkit's own."""
+    result = run("verify-toolkit", "cu999", "/elsewhere", str(cuda_home), "99.9", "")
+    assert result.rc == 1
+    assert f"CUDA_HOME is '/elsewhere', expected {cuda_home}." in result.err
+
+
+def test_verify_toolkit_release_mismatch_names_both(
+    run: RunFn, cuda_home: Path
+) -> None:
+    """nvcc's release against the declared one, quoted as bash did."""
+    result = run("verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "98.0", "")
+    assert (result.rc, result.out) == (1, "")
+    assert "reports release '99.9', toolkit cu999 declares 98.0.\n" in result.err
+
+
+def test_verify_toolkit_nvcc_that_cannot_run_reports_no_release(
+    run: RunFn, cuda_home: Path
+) -> None:
+    """An nvcc whose interpreter is missing reads as release '' (bash's || true)."""
+    (cuda_home / "bin" / "nvcc").write_text("#!/nonexistent/sh\n", encoding="utf-8")
+    result = run("verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "99.9", "")
+    assert result.rc == 1
+    assert "reports release '', toolkit cu999 declares 99.9." in result.err
+
+
+def test_verify_toolkit_missing_nvcc_is_not_installed(
+    run: RunFn, tmp_path: Path
+) -> None:
+    """No nvcc under the home: the toolkit is not installed."""
+    home = str(tmp_path / "none")
+    result = run("verify-toolkit", "cu999", home, home, "99.9", "")
+    assert result.rc == 1
+    assert f"{home}/bin/nvcc not found; toolkit cu999 is not installed.\n" in result.err
+
+
+def test_verify_toolkit_foreign_nccl_is_refused(
+    run: RunFn, cuda_home: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """apt's libnccl2 must be exactly the declared version; empty is 'not installed'."""
+    monkeypatch.setenv("FAKE_NCCL", "")
+    result = run(
+        "verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "99.9", "1.0-1"
+    )
+    assert (result.rc, result.out) == (1, "")
+    assert "libnccl2 is 'not installed', toolkit cu999 declares 1.0-1.\n" in result.err
+
+
+def test_verify_toolkit_without_dpkg_query_warns_and_passes(
+    run: RunFn, cuda_home: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """No dpkg-query: a warning on stderr, and the OK line still names the NCCL."""
+    monkeypatch.setenv("PATH", str(cuda_home / "bin"))
+    result = run(
+        "verify-toolkit", "cu999", str(cuda_home), str(cuda_home), "99.9", "1.0-1"
+    )
+    assert result.rc == 0
+    assert result.err == (
+        "WARNING: gpu_tuned_verify_toolkit: dpkg-query not found; "
+        "NCCL 1.0-1 not checked.\n"
+    )
+    assert result.out.endswith(", libnccl2 1.0-1\n")
+
+
 def test_jobs_prints_largest_prime_below_nproc_minus_two(
     run: RunFn, monkeypatch: MonkeyPatch
 ) -> None:

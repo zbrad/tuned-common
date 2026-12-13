@@ -25,6 +25,9 @@ Commands (the bash function each serves):
                                              "<id>\t<cuda-ver>\t<cuda-home>" per toolkit
     toolkit-env <data-dir> <variant> <id>    gpu_tuned_load_toolkit, the files' keys as
                                              shell-quoted KEY=value lines for eval
+    verify-toolkit <id> <cuda-home> <toolkit-cuda-home> <nvcc-release> <nccl-version>
+                                             gpu_tuned_verify_toolkit, all but its PATH
+                                             gate; prints the OK line
     jobs                                     gpu_tuned_jobs
     assert-platform <uname-m> [<variant>]    gpu_tuned_assert_platform
     assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
@@ -147,6 +150,7 @@ class ShellCommands:
             ),
             "toolkit-list": ("gpu_tuned_load_toolkit", 1, 1, self.toolkit_list),
             "toolkit-env": ("gpu_tuned_load_toolkit", 3, 3, self.toolkit_env),
+            "verify-toolkit": ("gpu_tuned_verify_toolkit", 5, 5, self.verify_toolkit),
             "jobs": ("gpu_tuned_jobs", 0, 0, self.jobs),
             "assert-platform": (
                 "gpu_tuned_assert_platform",
@@ -407,6 +411,25 @@ class ShellCommands:
             raise _Refused(str(error), end="") from None
         for key, value in values.items():
             self._print(f"{key}={quote(value)}")
+
+    def verify_toolkit(self, args: list[str]) -> None:
+        """Check nvcc and NCCL against the loaded toolkit; print the OK line.
+
+        The values come as arguments: gpu_tuned_load_toolkit sets TOOLKIT_* with eval
+        and does not export them.
+        """
+        tag, cuda_home, home, release, nccl = args
+        if not tag:
+            raise _Refused("no toolkit loaded (call gpu_tuned_load_toolkit first)")
+        if cuda_home != home:
+            raise _Refused(f"CUDA_HOME is '{cuda_home}', expected {home}")
+        spec = ToolkitSpec(tag, "", Path(home), release, nccl)
+        try:
+            ok, warnings = spec.verify_install()
+        except ValueError as error:
+            raise _Refused(str(error), end="") from None
+        self._say([(ERR, f"WARNING: gpu_tuned_verify_toolkit: {w}") for w in warnings])
+        self._print(ok)
 
     def jobs(self, args: list[str]) -> None:
         """The default parallel job count (BuildJobs.default, nproc as GNU counts)."""
