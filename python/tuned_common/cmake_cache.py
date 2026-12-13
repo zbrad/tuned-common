@@ -3,13 +3,17 @@
 Port of gpu_tuned_assert_cmake_cache_consistent, gpu_tuned_verify_pin_honored and
 gpu_tuned_verify_no_pip_cmake_deps (with its helper gpu_tuned__nvtx3_from_pip), phase 3
 slice 7, 2026-12-12. Each answers as the bash function did; the comments above those
-functions in tuned-common.sh are the specification. The pip prefixes to ignore still come
-from gpu_tuned_cmake_ignore_pip_prefixes (bash: it globs the user's site-packages).
+functions in tuned-common.sh are the specification. Since 2026-12-12 (user: "we should be
+able to glob in python just as well") gpu_tuned_cmake_ignore_pip_prefixes is here too
+(ignored_pip_prefixes), with bash's glob rules.
 """
 
+from locale import strxfrm
+from os import listdir
+from os.path import isdir, lexists
 from pathlib import Path
 from re import compile as re_compile
-from typing import Optional
+from typing import Callable, Optional
 
 from tuned_common.loader_check import LoaderCheck
 
@@ -103,6 +107,57 @@ class CMakeCache:
             "  failed, rather than trusting whatever CMake's fallback search happened "
             "to find.",
         ]
+
+    @staticmethod
+    def ignored_pip_prefixes(home: str, virtual_env: str) -> list[str]:
+        """gpu_tuned_cmake_ignore_pip_prefixes: the pip prefixes a build must not search.
+
+        Each <home>/.local/lib/python*/site-packages (then, with <virtual_env>, its
+        lib/python*/site-packages) that is a directory, followed by each package
+        directory in it that ships CMake config: anything named lib*/cmake or
+        share/cmake, a file or a broken symlink included, as compgen -G saw it.
+
+        Globbed as bash did: names starting with "." are skipped, symlinks to
+        directories are followed, and each level is sorted with the process's
+        LC_COLLATE (strxfrm), so the caller sets the locale from the environment. An
+        unreadable directory lists nothing. A missing <home> or <virtual_env> adds
+        nothing.
+        """
+        roots = [f"{home}/.local/lib"] if home else []
+        if virtual_env:
+            roots.append(f"{virtual_env}/lib")
+        prefixes = []
+        for root in roots:
+            for python in CMakeCache._glob(
+                root, lambda name: name.startswith("python")
+            ):
+                site = f"{root}/{python}/site-packages"
+                if not isdir(site):
+                    continue
+                prefixes.append(site)
+                for name in CMakeCache._glob(site, lambda name: True):
+                    package = f"{site}/{name}"
+                    if isdir(package) and CMakeCache._ships_cmake(package):
+                        prefixes.append(package)
+        return prefixes
+
+    @staticmethod
+    def _glob(directory: str, wanted: Callable[[str], bool]) -> list[str]:
+        """The names in <directory> bash's <directory>/* would give, in its order."""
+        try:
+            names = listdir(directory)
+        except OSError:
+            return []
+        shown = [name for name in names if not name.startswith(".") and wanted(name)]
+        return sorted(shown, key=strxfrm)
+
+    @staticmethod
+    def _ships_cmake(package: str) -> bool:
+        """<package>/lib*/cmake or <package>/share/cmake exists (lstat: a broken link counts)."""
+        libs = CMakeCache._glob(package, lambda name: name.startswith("lib"))
+        if any(lexists(f"{package}/{lib}/cmake") for lib in libs):
+            return True
+        return lexists(f"{package}/share/cmake")
 
     @staticmethod
     def pip_entries(cache: Path, ignored: str) -> list[str]:

@@ -41,7 +41,9 @@ Commands (the bash function each serves):
                                              gpu_tuned_verify_pin_honored
     assert-cmake-cache-consistent <build-dir> <cuda-home> <source-dir>
                                              gpu_tuned_assert_cmake_cache_consistent
-    verify-no-pip-cmake-deps <cache> <ignored-prefixes>
+    cmake-ignore-pip-prefixes <home> <virtual-env>
+                                             gpu_tuned_cmake_ignore_pip_prefixes
+    verify-no-pip-cmake-deps <cache> <home> <virtual-env>
                                              gpu_tuned_verify_no_pip_cmake_deps
     verify-json-fields <json> [<name[:type]=expected>...]
                                             gpu_tuned__verify_json_fields
@@ -88,6 +90,8 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 
 from collections.abc import Callable
 from json import loads
+from locale import LC_COLLATE, setlocale
+from locale import Error as LocaleError
 from logging import getLogger
 from os.path import isdir, isfile
 from pathlib import Path
@@ -207,10 +211,16 @@ class ShellCommands:
                 3,
                 self.assert_cmake_cache_consistent,
             ),
+            "cmake-ignore-pip-prefixes": (
+                "gpu_tuned_cmake_ignore_pip_prefixes",
+                2,
+                2,
+                self.cmake_ignore_pip_prefixes,
+            ),
             "verify-no-pip-cmake-deps": (
                 "gpu_tuned_verify_no_pip_cmake_deps",
-                2,
-                2,
+                3,
+                3,
                 self.verify_no_pip_cmake_deps,
             ),
             "verify-json-fields": (
@@ -574,11 +584,29 @@ class ShellCommands:
             self._say([(ERR, problem)])
             raise _Refused("")
 
+    def cmake_ignore_pip_prefixes(self, args: list[str]) -> None:
+        """The ;-separated prefixes, with no newline (bash's printf '%s')."""
+        self._stdout.write(";".join(self._pip_prefixes(args[0], args[1])))
+
+    @staticmethod
+    def _pip_prefixes(home: str, virtual_env: str) -> list[str]:
+        """CMakeCache.ignored_pip_prefixes, sorted in the environment's collation.
+
+        bash sorted its globs with the locale's LC_COLLATE; an unusable locale falls
+        back to C, as bash's does.
+        """
+        try:
+            setlocale(LC_COLLATE, "")
+        except LocaleError:
+            setlocale(LC_COLLATE, "C")
+        return CMakeCache.ignored_pip_prefixes(home, virtual_env)
+
     def verify_no_pip_cmake_deps(self, args: list[str]) -> None:
         """Refuse cache entries that resolved into an ignored pip prefix."""
-        cache, ignored = Path(args[0]), args[1]
+        cache = Path(args[0])
         if not args[0] or not cache.is_file():
             raise _Refused(f"no such cache file: {args[0]}", end="")
+        ignored = ";".join(self._pip_prefixes(args[1], args[2]))
         errors = CMakeCache.pip_entries(cache, ignored)
         self._say([(ERR, error) for error in errors])
         if errors:

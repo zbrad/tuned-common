@@ -1727,22 +1727,11 @@ CMAKE
 # it is not installed with our package either: the tarball's rmm-dependencies.cmake then asks for
 # nvtx3 that the package does not contain, and the build also silently depends on whatever stock
 # wheel happens to be installed. Prints nothing when there is no user or venv site-packages.
+# Python since 2026-12-12: tuned_common.shell_commands (cmake-ignore-pip-prefixes, on CMakeCache.ignored_pip_prefixes),
+# globbing as bash did (locale collation order, hidden names skipped, a file or broken link named cmake counting); the
+# text above is its specification.
 gpu_tuned_cmake_ignore_pip_prefixes() {
-    local sp d out=() sps=() IFS
-    sps=("${HOME}"/.local/lib/python*/site-packages)
-    # The active build venv (gpu_tuned_setup_build_venv) holds the same kind of wheels, so it is ignored too.
-    [[ -n "${VIRTUAL_ENV:-}" ]] && sps+=("${VIRTUAL_ENV}"/lib/python*/site-packages)
-    for sp in "${sps[@]}"; do
-        [ -d "${sp}" ] || continue
-        out+=("${sp}")
-        for d in "${sp}"/*/; do
-            d="${d%/}"
-            compgen -G "${d}/lib*/cmake" >/dev/null || compgen -G "${d}/share/cmake" >/dev/null || continue
-            out+=("${d}")
-        done
-    done
-    IFS=';'
-    printf '%s' "${out[*]}"
+    _gpu_tuned_py cmake-ignore-pip-prefixes "${HOME:-}" "${VIRTUAL_ENV:-}"
 }
 
 # gpu_tuned_warn_pip_cmake_packages -- warn loudly (stderr) when user-site pip wheels ship CMake
@@ -1794,11 +1783,11 @@ gpu_tuned_warn_pip_cmake_packages() {
 # missing from the package built from this tree. Run it after configure; a stale cache from before the
 # ignore list is caught too (the entry must be unset with -U<var>).
 # Python since 2026-12-12: tuned_common.shell_commands (verify-no-pip-cmake-deps, on CMakeCache.pip_entries, which also
-# took over gpu_tuned__nvtx3_from_pip); the text above is its specification. The prefixes still come from
-# gpu_tuned_cmake_ignore_pip_prefixes, which globs the user's site-packages here. SWIG_DIR is the data directory of the
+# took over gpu_tuned__nvtx3_from_pip); the text above is its specification. It computes the prefixes itself
+# (CMakeCache.ignored_pip_prefixes, as gpu_tuned_cmake_ignore_pip_prefixes prints them), in the same process. SWIG_DIR is the data directory of the
 # code generator (the build venv's swig wheel): nothing from it is linked or shipped, so it is not a dependency.
 gpu_tuned_verify_no_pip_cmake_deps() {
-    _gpu_tuned_py verify-no-pip-cmake-deps "${1:-}" "$(gpu_tuned_cmake_ignore_pip_prefixes)"
+    _gpu_tuned_py verify-no-pip-cmake-deps "${1:-}" "${HOME:-}" "${VIRTUAL_ENV:-}"
 }
 
 # gpu_tuned_verify_consumer_configure <package-dir> <cmake-package>... -- prove the package is usable by a

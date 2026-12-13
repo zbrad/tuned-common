@@ -177,3 +177,35 @@ def test_resolves_in_failing_ldd_lists_nothing(
         "ERROR: gpu_tuned_verify_resolves_in: elf does not list a library matching "
         "'^libfoo'."
     ]
+
+
+def test_ignored_pip_prefixes_globs_as_bash(tmp_path: Path) -> None:
+    """python* site-packages, then each package with lib*/cmake or share/cmake."""
+    site = tmp_path / "home" / ".local" / "lib" / "python3.14" / "site-packages"
+    for sub in (
+        "b/lib64/cmake",
+        "a/share",
+        ".hid/lib/cmake",
+        "plain/include",
+        "c/libz",
+    ):
+        (site / sub).mkdir(parents=True)
+    (site / "a" / "share" / "cmake").write_text("", encoding="utf-8")
+    (site / "c" / "libz" / "cmake").symlink_to("/nonexistent")
+    (site / "link").symlink_to(site / "b")
+    (site / "file").write_text("", encoding="utf-8")
+    (tmp_path / "home" / ".local" / "lib" / "notpython").mkdir()
+    prefixes = CMakeCache.ignored_pip_prefixes(str(tmp_path / "home"), "")
+    assert prefixes == [str(site)] + [str(site / n) for n in ("a", "b", "c", "link")]
+
+
+def test_ignored_pip_prefixes_venv_comes_after_home(tmp_path: Path) -> None:
+    """The venv's site-packages follow the user's; empty inputs add nothing."""
+    home = tmp_path / "home" / ".local" / "lib" / "python3.14" / "site-packages"
+    venv = tmp_path / "venv" / "lib" / "python3.14" / "site-packages"
+    home.mkdir(parents=True)
+    venv.mkdir(parents=True)
+    assert CMakeCache.ignored_pip_prefixes(
+        str(tmp_path / "home"), str(tmp_path / "venv")
+    ) == [str(home), str(venv)]
+    assert CMakeCache.ignored_pip_prefixes("", "") == []
