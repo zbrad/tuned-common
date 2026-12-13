@@ -42,8 +42,6 @@ Options:
   --no-remote             (sync-default) skip the GitHub hop; fast-forward local
                           straight from upstream (offline, or when you will sync the
                           fork yourself)
-  --allow-counter-release-tag
-                          override the counter-label refusal (see the gates)
 
 Exit status: 0 ok, 1 usage, 2 preflight (or git refused to start the merge), 3 merge
 conflict (merge left in progress), 4 a gate refused the target, 5 a fork marker was
@@ -81,15 +79,8 @@ VALUE_OPTIONS = {
 FLAG_OPTIONS = {
     "--fetch": "do_fetch",
     "--apply": "apply",
-    "--allow-counter-release-tag": "allow_counter",
     "--no-remote": "no_remote",
 }
-# A repo that still computes the tuning.N counter from main..HEAD (vendored common.sh,
-# docs and tests aside).
-COUNTER_RE = (
-    r"gpu_tuned_tuning_count|gpu_tuned_check_main_current|"
-    r"rev-list --count main\.\.HEAD|tuning_count\("
-)
 SHOWN_LINES = 40
 
 
@@ -126,7 +117,6 @@ class UpstreamSync:
         self.target_pin = settings["target_pin"]
         self.do_fetch = settings["do_fetch"] == "1"
         self.apply = settings["apply"] == "1"
-        self.allow_counter = settings["allow_counter"] == "1"
         self.no_remote = settings["no_remote"] == "1"
         self.failed = False
         self.fail_rc = 4
@@ -381,20 +371,6 @@ class UpstreamSync:
         )
         return sorted(ups & set((left or "").split()))
 
-    def uses_counter_label(self) -> bool:
-        """Whether the repo still computes tuning.N from main..HEAD."""
-        done = self.git.raw(
-            "grep",
-            "-qE",
-            COUNTER_RE,
-            "--",
-            ".",
-            ":!*common.sh",
-            ":!*.md",
-            ":!tests",
-        )
-        return done.returncode == 0
-
     def remote_latest_stable_tag(self) -> str:
         """The newest stable tag upstream really has (a read-only network call)."""
         listing = self.git.output("ls-remote", "upstream", tags=True) or ""
@@ -501,20 +477,6 @@ class UpstreamSync:
                 f"{label} is on a release branch: {n} commit(s) are not in "
                 f"{self.up_ref}"
             )
-            if self.uses_counter_label():
-                if self.allow_counter:
-                    self.note(
-                        "WARNING: this repo still computes tuning.N from main..HEAD; "
-                        f"those {n} commit(s) will be counted as ours (override given)"
-                    )
-                else:
-                    self.gate(
-                        "this repo still computes the tuning.N counter from "
-                        "main..HEAD; merging a release-branch tag inflates it by "
-                        f"~{n} and gpu_tuned_check_main_current does not notice. "
-                        "Migrate its label to the date form first, "
-                        "or pass --allow-counter-release-tag"
-                    )
         gain = self.git.output(
             "rev-list", f"HEAD..{self.target_ref}", count=True, no_merges=True
         )

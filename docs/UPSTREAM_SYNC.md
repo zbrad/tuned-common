@@ -59,13 +59,12 @@ Decisions this table does **not** settle (they are yours): pytorch's pin commit 
 at which main-only commits GB10 depends on); whether cuvs/raft/faiss move together to the
 26.12 line or stay on a pin; flash-attention-vllm's tag-versus-pin.
 
-### The counter-label rule
+### The counter-label rule (removed 2026-12-12)
 
-Repos whose wheel label still comes from `git rev-list --count main..HEAD` count a release
-tag's cherry-picks as "ours", because they are in neither `main` nor `upstream/main`.
-`gpu_tuned_check_main_current` does not notice. The tool refuses a release-branch tag merge in
-such a repo until its label is migrated to the date form (`docs/VERSIONING.md`). Override:
-`--allow-counter-release-tag`, with the inflation printed.
+The tool used to refuse a release-branch tag merge in a repo whose wheel label still came from
+`git rev-list --count main..HEAD` (override `--allow-counter-release-tag`), because a release
+tag's cherry-picks inflated that counter. No repo builds the counter label any more and its code
+is gone from tuned-common (`docs/VERSIONING.md`), so the rule and the option were removed too.
 
 ## Procedure for one repo
 
@@ -252,9 +251,6 @@ explicit approval, as the 2026-09-22 rewrite did.
 
 ## Prerequisites still open
 
-- **Counter-label migration** for vllm, flashinfer, flash-attention, flash-attention-vllm and
-  pytorch (their `setup.py`/`wheel.sh` still build `tuning.N`): until done, none of them can
-  take a release-branch tag through this tool.
 - **Dirty trees:** pytorch (4 tracked files in `tuned/`) and flash-attention-vllm (a submodule
   pointer) fail preflight. Commit or restore them first.
 - **Per-repo settings** are not yet in each repo's `tuned/repo.env`; that is a tracked change

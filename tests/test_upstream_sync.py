@@ -384,11 +384,6 @@ def test_apply_merges_backs_up_and_reports_stamp(
     # R1 (v1.1.0) and M4 (v1.2.0) are the same patch
     rc, out, _ = sync(fork, "merge", "--tag", "v1.2.0", *DB)
     assert rc == 0 and "carry check ok" in out
-    # vendored common.sh alone does not count as using the counter
-    Git.commit_file(
-        fork.path, "tuned/common.sh", "gpu_tuned_tuning_count() { :; }\n", "v"
-    )
-    assert sync(fork, "merge", "--tag", "v1.2.0", *DB)[0] == 0
 
 
 def test_gate_cherry_pick_equivalence(
@@ -423,23 +418,6 @@ def test_stale_tags_warned_refused_and_fetched(
         assert rc == 0 and "tag v9.9.0 ->" in out
     finally:
         Git.bare(upstream.path, "tag", "-d", "v9.9.0")
-
-
-# ---- the counter-label rule ------------------------------------------------------
-
-
-def test_gate_counter_label_refused_then_overridden(
-    new_fork: Callable[..., Fork], sync: Callable[..., Result]
-) -> None:
-    fork = new_fork("c1")
-    script = '#!/bin/bash\nN="$(gpu_tuned_tuning_count)"\n'
-    Git.commit_file(fork.path, "wheel.sh", script, "uses counter")
-    rc, _, err = sync(fork, "merge", "--tag", "v1.1.0", *DB)
-    assert rc == 4 and "inflates it" in err
-    rc, out, _ = sync(
-        fork, "merge", "--tag", "v1.1.0", *DB, "--allow-counter-release-tag"
-    )
-    assert rc == 0 and "WARNING: this repo still computes tuning.N" in out
 
 
 # ---- conflict, refusal and marker loss --------------------------------------------
