@@ -924,9 +924,12 @@ EOF
 exit \$rc"
 check "verify_pin_honored: an empty resolved directory is an override" 1 "silently overridden" "-" \
   "${pre}; gpu_tuned_verify_pin_honored CUB '${s7}/real' ''"
-# readlink -f prints nothing when a directory on the way is missing, so two such paths compare equal (bash, 2026-12-12).
-check "verify_pin_honored: two paths under missing directories compare equal (readlink -f quirk)" 0 "-" "^OK: " \
+# The bash version let two paths under missing directories compare equal (readlink -f prints nothing for both;
+# recorded in d73b780). User, 2026-12-12: "a pin to a non-existent path should fail".
+check "verify_pin_honored: a pin to a path that does not exist fails" 1 "explicit -DCUB_DIR=\"/none/a\" does not exist, so CMake cannot have used it" "-" \
   "${pre}; gpu_tuned_verify_pin_honored CUB /none/a /none/b"
+check "verify_pin_honored: a nonexistent pin fails even when CMake reports the same path" 1 "does not exist" "-" \
+  "${pre}; gpu_tuned_verify_pin_honored CUB '${s7}/gone' '${s7}/gone'"
 
 printf 'CMAKE_CUDA_COMPILER:FILEPATH=%s/cuda/bin/nvcc\nCMAKE_HOME_DIRECTORY:INTERNAL=%s/b/cpp\nCMAKE_CUDA_COMPILER:FILEPATH=/later/nvcc\n' "${s7}" "${s7}" > "${s7}/b/CMakeCache.txt"
 mkdir -p "${s7}/nokeys"; printf 'OTHER:STRING=1\n' > "${s7}/nokeys/CMakeCache.txt"

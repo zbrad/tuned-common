@@ -1937,7 +1937,8 @@ gpu_tuned_assert_cmake_cache_consistent() {
 # to eliminate -- so this is unconditionally fatal, not a warning,
 # regardless of what the fallback happened to land on.
 # Python since 2026-12-12: tuned_common.shell_commands (verify-pin-honored, on CMakeCache.pin_override); the text above is its
-# specification, and so is readlink -f's comparison: two paths under missing directories still compare equal.
+# specification, with one change (user, 2026-12-12): a pinned path that does not exist fails, where bash's readlink -f
+# comparison let two paths under missing directories compare equal.
 gpu_tuned_verify_pin_honored() {
     _gpu_tuned_py verify-pin-honored "${1:-}" "${2:-}" "${3:-}"
 }

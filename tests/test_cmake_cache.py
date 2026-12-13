@@ -76,11 +76,9 @@ def test_pin_override_nothing_pinned_or_same_directory_is_none(tmp_path: Path) -
 
 def test_pin_override_other_directory_gives_six_lines(tmp_path: Path) -> None:
     """The override message, starting with the pin and what was used."""
-    errors = CMakeCache.pin_override("CUB", "/a", str(tmp_path))
+    errors = CMakeCache.pin_override("CUB", "/", str(tmp_path))
     assert errors is not None and len(errors) == 6
-    assert (
-        errors[0] == 'ERROR: explicit -DCUB_DIR="/a" was silently overridden by CMake'
-    )
+    assert errors[0] == 'ERROR: explicit -DCUB_DIR="/" was silently overridden by CMake'
     assert errors[1].startswith(f'  (actually resolved to "{tmp_path}").')
 
 
@@ -89,9 +87,23 @@ def test_pin_override_empty_actual_is_an_override() -> None:
     assert CMakeCache.pin_override("CUB", "/", "") is not None
 
 
-def test_pin_override_paths_under_missing_dirs_compare_equal() -> None:
-    """Kept from bash: readlink -f prints nothing for both, so they match."""
-    assert CMakeCache.pin_override("CUB", "/none/a", "/none/b") is None
+def test_pin_override_nonexistent_pin_fails_even_if_actual_matches() -> None:
+    """A pin naming nothing fails, also where bash's readlink -f compared equal."""
+    for actual in ("/none/b", "/none/a"):
+        errors = CMakeCache.pin_override("CUB", "/none/a", actual)
+        assert errors is not None
+        assert errors[0] == (
+            'ERROR: explicit -DCUB_DIR="/none/a" does not exist, so CMake cannot '
+            "have used it"
+        )
+
+
+def test_pin_override_broken_symlink_pin_fails(tmp_path: Path) -> None:
+    """A symlink to nowhere is a pin to a path that does not exist."""
+    (tmp_path / "pin").symlink_to(tmp_path / "gone")
+    assert (
+        CMakeCache.pin_override("CUB", str(tmp_path / "pin"), str(tmp_path)) is not None
+    )
 
 
 def test_pip_entries_names_each_entry_then_note_and_remedy(tmp_path: Path) -> None:

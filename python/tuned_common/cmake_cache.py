@@ -10,7 +10,7 @@ able to glob in python just as well") gpu_tuned_cmake_ignore_pip_prefixes is her
 
 from locale import strxfrm
 from os import listdir
-from os.path import isdir, lexists
+from os.path import exists, isdir, lexists
 from pathlib import Path
 from re import compile as re_compile
 from typing import Callable, Optional
@@ -86,12 +86,20 @@ class CMakeCache:
     def pin_override(package: str, pinned: str, actual: str) -> Optional[list[str]]:
         """The error lines when CMake did not use the pinned directory, else None.
 
-        Compared as `readlink -f` prints them, so a symlink to the pin passes, and
-        (kept from bash) two paths under missing directories compare equal. Nothing
-        pinned is nothing to check.
+        Compared as `readlink -f` prints them, so a symlink to the pin passes. A pin
+        to a path that does not exist fails (user, 2026-12-12: "a pin to a
+        non-existent path should fail"); bash compared two such paths as equal when
+        their directories were missing too. Nothing pinned is nothing to check.
         """
         if not pinned:
             return None
+        if not exists(pinned):
+            return [
+                f'ERROR: explicit -D{package}_DIR="{pinned}" does not exist, so CMake '
+                "cannot have used it",
+                f'  (it resolved {package} to "{actual}"). Fix the pin: it must name '
+                "an existing directory.",
+            ]
         if CMakeCache._readlink_f(pinned) == CMakeCache._readlink_f(actual):
             return None
         return [
