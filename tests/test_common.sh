@@ -1211,6 +1211,41 @@ check "stamp_lib_json: the legacy section is gone" 0 "-" "^0$" "readelf -S '${sl
 check "stamp_lib_json: the new section is there" 0 "-" "^1$" "readelf -S '${sl}/libf.so' | grep -c tuned_build_info || true"
 check "stamp_lib_json: extra fields are kept" 0 "-" "^1$" "${senv}; gpu_tuned_read_build_info '${sl}/libf.so' | python3 -c 'import sys,json; print(json.load(sys.stdin)[\"deps\"][\"x\"])'"
 check "stamp_lib_json: a missing file is refused" 1 "need <elf> <package> <release-tag>" "-" "${senv}; gpu_tuned_stamp_lib_json '${sl}/none.so' demo v0.20261017.0-gb10-cu133"
+# E1: stamp_lib_json's behaviour, recorded against the bash version before it moves to one Python call
+# (2026-12-13). A fake nvcc fixes cuda.nvcc; the stamp is compared whole, key order included, with only "built" and
+# the commit masked.
+sg="${sl}/e1"; mkdir -p "${sg}/cuda/bin" "${sg}/odd/bin"
+printf '#!/bin/sh\necho "nvcc: NVIDIA (R) Cuda compiler driver"\necho "Cuda compilation tools, release 13.3, V13.3.88"\necho "Build cuda_13.3.r13.3/compiler.1_0"\n' > "${sg}/cuda/bin/nvcc"
+printf '#!/bin/sh\necho "no version here"\n' > "${sg}/odd/bin/nvcc"
+chmod +x "${sg}/cuda/bin/nvcc" "${sg}/odd/bin/nvcc"
+(
+    cd "${sg}" && git init -q -b main . && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+    for n in a b c d e; do gcc -shared -fPIC "${sl}/f.c" -o "lib${n}.so"; done
+    objcopy --add-section .old_build_info="${sl}/legacy.txt" libc.so
+    echo text > note.so
+) >/dev/null 2>&1
+genv="${pre}; cd '${sg}'; export GPU_TUNED_VARIANT=gb10 GPU_TUNED_HW_LABEL=hw GPU_TUNED_CUDA_ARCH=121a CUDA_TAG=cu133 CUDA_VER=13.3 CUDA_HOME='${sg}/cuda'"
+gmask="sed -E 's/\"built\":\"[^\"]*\"/\"built\":\"T\"/; s/\"commit\":\"[0-9a-f]{40}\"/\"commit\":\"H\"/'"
+gwant='{"schema":"tuned-build-info/1","package":"demo","component":"liba.so","release":"r1","variant":"gb10","hardware":"hw","arch":"sm_121a","cuda":{"tag":"cu133","version":"13.3","nvcc":"13.3.88"},"deps":{"x":"1","n":2},"fork":{"url":"unknown","commit":"H","dirty":false,"commit_count":1},"built":"T"}'
+check "stamp_lib_json: the whole stamp, standard fields then extra then git, nothing on stdout" 0 "-" "^\\[\\]$(printf '%s' "${gwant}" | sed 's/[.[\*^$+?(){}|/]/\\&/g')\$" \
+  "${genv}; echo \"[\$(gpu_tuned_stamp_lib_json '${sg}/liba.so' demo r1 '' deps.x=1 deps.n:int=2)]\$(gpu_tuned_read_build_info '${sg}/liba.so' | ${gmask})\""
+check "stamp_lib_json: stamping again leaves one section, with the new release" 0 "-" "^1 r2\$" \
+  "${genv}; gpu_tuned_stamp_lib_json '${sg}/liba.so' demo r2; echo \"\$(readelf -S '${sg}/liba.so' | grep -c tuned_build_info) \$(gpu_tuned_read_build_info '${sg}/liba.so' | python3 -c 'import sys,json; print(json.load(sys.stdin)[\"release\"])')\""
+check "stamp_lib_json: no nvcc, called as raft/faiss/cuvs do (|| exit 1), stamps cuda.nvcc unknown" 0 "-" '"nvcc":"unknown"' \
+  "${genv}; CUDA_HOME='${sg}/none' gpu_tuned_stamp_lib_json '${sg}/libb.so' demo r1 || exit 1; gpu_tuned_read_build_info '${sg}/libb.so'"
+check "stamp_lib_json: no nvcc under set -e (no || on the call) stops the caller, rc 127" 127 "^\\[tuned\\] ERROR: command failed \\(exit 127\\)" "-" \
+  "${genv}; CUDA_HOME='${sg}/none' gpu_tuned_stamp_lib_json '${sg}/libb.so' demo r1; echo not reached"
+check "stamp_lib_json: an nvcc without a release line stamps unknown" 0 "-" '"nvcc":"unknown"' \
+  "${genv}; CUDA_HOME='${sg}/odd' gpu_tuned_stamp_lib_json '${sg}/libb.so' demo r1; gpu_tuned_read_build_info '${sg}/libb.so'"
+check "stamp_lib_json: a legacy section that is not there is no error" 0 "-" '"release":"r1"' \
+  "${genv}; gpu_tuned_stamp_lib_json '${sg}/libd.so' demo r1 .nope_build_info; gpu_tuned_read_build_info '${sg}/libd.so'"
+check "stamp_lib_json: a duplicate field is refused after the legacy section is removed, nothing embedded" 0 "^ERROR: gpu_tuned_build_info_json: duplicate or conflicting field release\\.\$" "^rc=1 old=0 new=0\$" \
+  "${genv}; rc=0; gpu_tuned_stamp_lib_json '${sg}/libc.so' demo r1 .old_build_info release=r2 || rc=\$?; echo \"rc=\${rc} old=\$(readelf -S '${sg}/libc.so' | grep -c old_build_info) new=\$(readelf -S '${sg}/libc.so' | grep -c tuned_build_info)\""
+check "stamp_lib_json: a file that is not ELF fails with objcopy's message" 1 "^objcopy: .*note\\.so: file format not recognized\$" "-" \
+  "cd '${sg}'; export GPU_TUNED_VARIANT=gb10 GPU_TUNED_HW_LABEL=hw GPU_TUNED_CUDA_ARCH=121a CUDA_TAG=cu133 CUDA_VER=13.3 CUDA_HOME='${sg}/cuda'; source '${LIB}'; gpu_tuned_stamp_lib_json '${sg}/note.so' demo r1"
+check "stamp_lib_json: a file that is not ELF fails at the legacy removal first" 1 "^objcopy: .*note\\.so: file format not recognized\$" "-" \
+  "cd '${sg}'; export GPU_TUNED_VARIANT=gb10 GPU_TUNED_HW_LABEL=hw GPU_TUNED_CUDA_ARCH=121a CUDA_TAG=cu133 CUDA_VER=13.3 CUDA_HOME='${sg}/cuda'; source '${LIB}'; gpu_tuned_stamp_lib_json '${sg}/note.so' demo r1 .old_build_info"
+check "stamp_lib_json: no release is refused" 1 "need <elf> <package> <release-tag>" "-" "${genv}; gpu_tuned_stamp_lib_json '${sg}/libe.so' demo"
 rm -rf "${sl}"
 fi
 
