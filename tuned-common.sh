@@ -1486,37 +1486,11 @@ gpu_tuned_so_mark_for() {
 # manifest name whose own mark carries the variant takes the variant too, repeated until nothing changes. A name
 # already renamed by an earlier run is classified from its renamed file, so running it again writes the same
 # manifest. Fails if a name is in neither form or cannot be classified.
+# Python since 2026-12-13 (phase 3 E2): tuned_common.shell_commands (axes-manifest, on SonameGate.axes_manifest); the
+# text above is its specification. One Python start where bash made one so-mark-for call per name; an out-manifest
+# that cannot be written is now an ERROR line naming it (bash's own redirection message before).
 gpu_tuned_axes_manifest() {
-    local stage="${1:-}" variant="${2:-}" tk="${3:-}" out="${4:-}" name m f d n changed
-    local vmark="-${variant}-${tk}"
-    declare -A file=() mark=()
-    shift $(( $# < 4 ? $# : 4 ))
-    [ -d "${stage}" ] && [ -n "${out}" ] && [ "$#" -gt 0 ] || { echo "ERROR: gpu_tuned_axes_manifest: need <stage-dir> <variant> <toolkit> <out-manifest> <name>..." >&2; return 1; }
-    for name in "$@"; do
-        f=""
-        for m in "" "${vmark}" "-${tk}" "${GPU_TUNED_SO_MARK}"; do
-            n="${name}"
-            [ -z "${m}" ] || n="$(gpu_tuned_tuned_so_name "${name}" "${m}")"
-            if [ -f "${stage}/${n}" ]; then f="${stage}/${n}"; break; fi
-        done
-        [ -n "${f}" ] || { echo "ERROR: gpu_tuned_axes_manifest: '${name}' is not in ${stage}." >&2; return 1; }
-        file["${name}"]="${f}"
-        mark["${name}"]="$(gpu_tuned_so_mark_for "${f}" "${variant}" "${tk}")" || return 1
-    done
-    changed=1
-    while [ "${changed}" -eq 1 ]; do
-        changed=0
-        for name in "$@"; do
-            [ "${mark[${name}]}" = "${vmark}" ] && continue
-            while IFS= read -r d; do
-                for n in "$@"; do
-                    if [ "${d}" = "${n}" ] && [ "${mark[${n}]}" = "${vmark}" ]; then mark["${name}"]="${vmark}"; changed=1; break 2; fi
-                done
-            done < <(patchelf --print-needed "${file[${name}]}" 2>/dev/null)
-        done
-    done
-    : > "${out}"
-    for name in "$@"; do printf '%s %s\n' "${name}" "${mark[${name}]}" >> "${out}"; done
+    _gpu_tuned_py axes-manifest "${CUDA_HOME:-}" "${GPU_TUNED_SO_MARK}" "$@"
 }
 
 # gpu_tuned_verify_so_axes <stage-dir> <variant> <toolkit> <system-manifest|-> [keep-regex] -- the F1 gate: every

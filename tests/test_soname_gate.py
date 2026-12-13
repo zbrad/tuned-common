@@ -10,6 +10,7 @@ run against real gcc/nvcc-built libraries.
 from os import environ
 from pathlib import Path
 from sys import executable
+from typing import Optional
 
 from pytest import MonkeyPatch, fixture, mark
 
@@ -217,3 +218,32 @@ def test_default_mark_re_escapes_as_sed_did() -> None:
     """Every ERE special character gets a backslash."""
     assert SonameGate.default_mark_re("-tuned") == "-tuned"
     assert SonameGate.default_mark_re("-a.b+c[1]") == r"-a\.b\+c\[1\]"
+
+
+@mark.parametrize(
+    ("name", "mark", "expected"),
+    [
+        ("libggml.so.0.23.0", "-tuned", "libggml-tuned.so.0.23.0"),
+        ("libx-cu133.so", "-cu133", "libx-cu133.so"),
+        ("librmm-tuned.so", "-cu133", "librmm-cu133.so"),
+        ("libdev.so", "-gb10-cu133", "libdev-gb10-cu133.so"),
+        ("foo", "-cu133", None),
+        ("libx.so.a", "-cu133", None),
+    ],
+)
+def test_tuned_name_inserts_or_replaces_the_mark(
+    name: str, mark: str, expected: Optional[str]
+) -> None:
+    """bash's gpu_tuned_tuned_so_name: idempotent, -tuned replaced, not stacked."""
+    assert SonameGate.tuned_name(name, mark, "-tuned") == expected
+
+
+def test_axes_manifest_missing_name_says_each_try(tmp_path: Path) -> None:
+    """A malformed, absent name: one tuned_so_name error per mark, then not in."""
+    lines, said = SonameGate("").axes_manifest(
+        str(tmp_path), ["foo"], ["gb10", "cu133", "-tuned"]
+    )
+    assert lines is None
+    assert [text for _, text in said] == [
+        "ERROR: gpu_tuned_tuned_so_name: 'foo' is not a lib*.so[.N...] name."
+    ] * 3 + [f"ERROR: gpu_tuned_axes_manifest: 'foo' is not in {tmp_path}."]

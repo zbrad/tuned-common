@@ -15,6 +15,10 @@ with POSIX ERE on everything the consumers use (^, $, \\., \\+, groups, alternat
 bracket ranges) but not on POSIX classes such as [[:alpha:]].
 
 Lines are (on_stdout, text); a check returns (passed, lines).
+
+Since 2026-12-13 (phase 3 E2) also gpu_tuned_axes_manifest (axes_manifest), with the
+name lookup of gpu_tuned_tuned_so_name (tuned_name): one Python start for the whole
+manifest, where bash made one so-mark-for call per library and a patchelf loop.
 """
 
 from logging import getLogger
@@ -92,6 +96,94 @@ class SonameGate:
         if any(fullmatch(pattern, name, DOTALL) for name in needed):
             return both, []
         return f"-{toolkit}", []
+
+    def axes_manifest(
+        self, stage: str, names: list[str], target: list[str]
+    ) -> tuple[Optional[list[str]], Lines]:
+        """The "<name> <mark>" lines for <names>, <target> = [variant, toolkit, so_mark].
+
+        Each name is looked for in <stage> as is, then with the variant mark, the
+        toolkit mark and the generic <so_mark>; the first file found is classified by
+        mark_for. Then a library that NEEDs a manifest name (its unrenamed form) whose
+        mark carries the variant takes the variant too, until nothing changes. None
+        and the lines said when a name is missing or cannot be classified.
+        """
+        variant, toolkit, so_mark = target
+        both = f"-{variant}-{toolkit}"
+        said: Lines = []
+        files: dict[str, str] = {}
+        marks: dict[str, str] = {}
+        for name in names:
+            path = self._staged(stage, name, [both, f"-{toolkit}", so_mark], said)
+            if path is None:
+                said.append(
+                    (
+                        False,
+                        f"ERROR: gpu_tuned_axes_manifest: '{name}' is not in {stage}.",
+                    )
+                )
+                return None, said
+            mark, lines = self.mark_for(path, variant, toolkit)
+            said += lines
+            if not mark:
+                return None, said
+            files[name], marks[name] = path, mark
+        needed: dict[str, list[str]] = {}
+        changed = True
+        while changed:
+            changed = False
+            for name in names:
+                if marks[name] == both:
+                    continue
+                if name not in needed:
+                    needed[name] = SonameGate._patchelf("--print-needed", files[name])[
+                        1
+                    ]
+                if any(marks.get(dep) == both for dep in needed[name]):
+                    marks[name] = both
+                    changed = True
+        return [f"{name} {marks[name]}" for name in names], said
+
+    @staticmethod
+    def tuned_name(name: str, mark: str, so_mark: str) -> Optional[str]:
+        """gpu_tuned_tuned_so_name: <name> with <mark> before ".so"; None if not lib*.so.
+
+        Idempotent; a name carrying the generic <so_mark> has it replaced, not stacked.
+        """
+        found = fullmatch(r"(lib.+)\.so((\.[0-9]+)*)", name, DOTALL)
+        if found is None:
+            return None
+        base, version = found.group(1), found.group(2)
+        if base.endswith(mark):
+            return name
+        if mark != so_mark and base.endswith(so_mark) and so_mark:
+            base = base[: -len(so_mark)]
+        return f"{base}{mark}.so{version}"
+
+    @staticmethod
+    def _staged(stage: str, name: str, marks: list[str], said: Lines) -> Optional[str]:
+        """The first of <name> and its marked forms that is a file in <stage>.
+
+        A name that is not lib*.so gets gpu_tuned_tuned_so_name's error once per
+        mark, as bash's loop gave it.
+        """
+        if isfile(f"{stage}/{name}"):
+            return f"{stage}/{name}"
+        for mark in marks:
+            if not mark:
+                continue
+            renamed = SonameGate.tuned_name(name, mark, marks[-1])
+            if renamed is None:
+                said.append(
+                    (
+                        False,
+                        f"ERROR: gpu_tuned_tuned_so_name: '{name}' is not a "
+                        "lib*.so[.N...] name.",
+                    )
+                )
+            elif isfile(f"{stage}/{renamed}"):
+                return f"{stage}/{renamed}"
+        return None
 
     def verify_axes(
         self, stage: str, files: list[str], target: list[str], keep: str

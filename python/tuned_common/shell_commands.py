@@ -82,6 +82,8 @@ Commands (the bash function each serves):
     so-has-device-code <cuda-home> <elf>     gpu_tuned_so_has_device_code
     so-mark-for <cuda-home> <elf> <variant> <toolkit>
                                              gpu_tuned_so_mark_for
+    axes-manifest <cuda-home> <so-mark> <stage> <variant> <toolkit> <out> <name>...
+                                             gpu_tuned_axes_manifest
     verify-so-axes <cuda-home> <stage> <variant> <toolkit> <manifest> <keep> [<file>...]
                                              gpu_tuned_verify_so_axes
     verify-unique-sonames <stage> <manifest> <keep> <assume> <mark-re> <so-mark>
@@ -354,6 +356,12 @@ class ShellCommands:
                 self.so_has_device_code,
             ),
             "so-mark-for": ("gpu_tuned_so_mark_for", 4, 4, self.so_mark_for),
+            "axes-manifest": (
+                "gpu_tuned_axes_manifest",
+                2,
+                _ANY,
+                self.axes_manifest,
+            ),
             "verify-so-axes": (
                 "gpu_tuned_verify_so_axes",
                 6,
@@ -931,6 +939,30 @@ class ShellCommands:
         if not mark:
             raise _Refused("")
         self._print(mark)
+
+    def axes_manifest(self, args: list[str]) -> None:
+        """Write the rename manifest; nothing is written when a name fails."""
+        cuda_home, so_mark = args[0], args[1]
+        stage, variant, toolkit, out = (args[2:6] + ["", "", "", ""])[:4]
+        names = args[6:]
+        if not isdir(stage) or not out or not names:
+            raise _Refused(
+                "need <stage-dir> <variant> <toolkit> <out-manifest> <name>...",
+                end="",
+            )
+        target = [variant, toolkit, so_mark]
+        lines, said = SonameGate(cuda_home).axes_manifest(stage, names, target)
+        self._say([(OUT if on_out else ERR, text) for on_out, text in said])
+        if lines is None:
+            raise _Refused("")
+        try:
+            Path(out).write_text(
+                "".join(f"{line}\n" for line in lines),
+                encoding="utf-8",
+                errors="surrogateescape",
+            )
+        except OSError as error:
+            raise _Refused(f"cannot write {out} ({error.strerror})") from None
 
     def verify_so_axes(self, args: list[str]) -> None:
         """The F1 gate over a stage's files, given in the shell's glob order."""
