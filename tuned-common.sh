@@ -340,51 +340,10 @@ gpu_tuned_public_repo_url() {
 #    freshness is not the stamp's job.
 #  - Non-forks stamp "upstream none"; an undeclared ref stamps
 #    "ref undeclared"; an unresolvable one "base unknown".
+# Python since 2026-12-13: tuned_common.shell_commands (git-provenance, on CheckoutProvenance.line); the text above is its
+# specification. GPU_TUNED_BUILD_INFO_TAG and GPU_TUNED_UPSTREAM_REF go as arguments (repo.env sets them unexported).
 gpu_tuned_git_provenance() {
-    local fork_url="${1:-}" sha dirty="" tag up_url up_ref base nearest dist
-    if ! sha="$(git rev-parse HEAD 2>/dev/null)"; then
-        printf 'fork sha unknown, upstream unknown'
-        return 0
-    fi
-    if [ -z "${fork_url}" ]; then
-        fork_url="$(git remote get-url origin 2>/dev/null || true)"
-    fi
-    fork_url="$(gpu_tuned_public_repo_url "${fork_url}")"
-    if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
-        dirty=" dirty"
-    fi
-    tag="${GPU_TUNED_BUILD_INFO_TAG:-}"
-    if [ -z "${tag}" ]; then
-        tag="$(git describe --exact-match --tags --match 'tuning-*' HEAD 2>/dev/null || true)"
-    fi
-    printf 'fork %s sha %s%s' "${fork_url:-unknown}" "${sha}" "${dirty}"
-    [ -z "${tag}" ] || printf ' tag %s' "${tag}"
-
-    if ! up_url="$(git remote get-url upstream 2>/dev/null)"; then
-        printf ', upstream none'
-        return 0
-    fi
-    up_url="$(gpu_tuned_public_repo_url "${up_url}")"
-    up_ref="${GPU_TUNED_UPSTREAM_REF:-}"
-    if [ -z "${up_ref}" ]; then
-        up_ref="$(git symbolic-ref -q --short refs/remotes/upstream/HEAD 2>/dev/null || true)"
-    fi
-    if [ -z "${up_ref}" ]; then
-        printf ', upstream %s ref undeclared' "${up_url}"
-        return 0
-    fi
-    if ! base="$(git merge-base HEAD "${up_ref}" 2>/dev/null)"; then
-        printf ', upstream %s ref %s base unknown' "${up_url}" "${up_ref}"
-        return 0
-    fi
-    nearest="$(git describe --tags --abbrev=0 --exclude 'tuning-*' "${base}" 2>/dev/null || true)"
-    if [ -n "${nearest}" ]; then
-        dist="$(git rev-list --count "refs/tags/${nearest}..${base}" 2>/dev/null || true)"
-        nearest="${nearest}+${dist:-?}"
-    else
-        nearest="none"
-    fi
-    printf ', upstream %s ref %s base %s nearest %s' "${up_url}" "${up_ref}" "${base}" "${nearest}"
+    _gpu_tuned_py git-provenance "${1:-}" "${GPU_TUNED_BUILD_INFO_TAG:-}" "${GPU_TUNED_UPSTREAM_REF:-}"
 }
 
 # gpu_tuned_embed_build_info <so-or-bin-path> <variant> <package> <version>
@@ -633,47 +592,18 @@ gpu_tuned_build_info_json() {
     _gpu_tuned_py build-info-json "$@"
 }
 
-# gpu_tuned__git_info_fields -- name=value lines describing the checkout: fork.url, fork.commit (40 hex),
-# fork.dirty, fork.commit_count (a repo-relative count, information only: never an identity), and, when an
-# `upstream` remote exists, upstream.url, upstream.ref (GPU_TUNED_UPSTREAM_REF, else upstream/HEAD, else null),
-# upstream.base (merge-base with the ref) and upstream.nearest_tag ("<tag>+<distance>"). Never fetches, never
-# fails: a non-git directory yields no fields.
-gpu_tuned__git_info_fields() {
-    local sha url count up_url up_ref base nearest dist
-    sha="$(git rev-parse HEAD 2>/dev/null)" || return 0
-    url="$(gpu_tuned_public_repo_url "${1:-$(git remote get-url origin 2>/dev/null || true)}")"
-    count="$(git rev-list --count HEAD 2>/dev/null || true)"
-    printf 'fork.url=%s\n' "${url:-unknown}"
-    printf 'fork.commit=%s\n' "${sha}"
-    if [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then printf 'fork.dirty:bool=true\n'; else printf 'fork.dirty:bool=false\n'; fi
-    [ -z "${count}" ] || printf 'fork.commit_count:int=%s\n' "${count}"
-    up_url="$(git remote get-url upstream 2>/dev/null)" || return 0
-    printf 'upstream.url=%s\n' "$(gpu_tuned_public_repo_url "${up_url}")"
-    up_ref="${GPU_TUNED_UPSTREAM_REF:-}"
-    [ -n "${up_ref}" ] || up_ref="$(git symbolic-ref -q --short refs/remotes/upstream/HEAD 2>/dev/null || true)"
-    if [ -z "${up_ref}" ]; then printf 'upstream.ref:null=\n'; return 0; fi
-    printf 'upstream.ref=%s\n' "${up_ref}"
-    base="$(git merge-base HEAD "${up_ref}" 2>/dev/null)" || return 0
-    printf 'upstream.base=%s\n' "${base}"
-    nearest="$(git describe --tags --abbrev=0 --exclude 'tuning-*' "${base}" 2>/dev/null || true)"
-    if [ -n "${nearest}" ]; then
-        dist="$(git rev-list --count "refs/tags/${nearest}..${base}" 2>/dev/null || true)"
-        printf 'upstream.nearest_tag=%s+%s\n' "${nearest}" "${dist:-0}"
-    fi
-}
-
 # gpu_tuned__build_info_full [name[:type]=value]... -- (internal) prints the JSON object for the arguments plus the
 # checkout's git fields and a UTC "built" time (arguments win over the automatic fields). Run from inside the repo.
+# The git fields are gpu_tuned__git_info_fields' (removed 2026-12-13: this was its only caller), whose text was:
+#   gpu_tuned__git_info_fields -- name=value lines describing the checkout: fork.url, fork.commit (40 hex),
+#   fork.dirty, fork.commit_count (a repo-relative count, information only: never an identity), and, when an
+#   `upstream` remote exists, upstream.url, upstream.ref (GPU_TUNED_UPSTREAM_REF, else upstream/HEAD, else null),
+#   upstream.base (merge-base with the ref) and upstream.nearest_tag ("<tag>+<distance>"). Never fetches, never
+#   fails: a non-git directory yields no fields.
+# Python since 2026-12-13: tuned_common.shell_commands (build-info-full, on CheckoutProvenance.fields and BuildInfo), one
+# Python start where bash made one for the JSON alone; errors still name gpu_tuned_build_info_json.
 gpu_tuned__build_info_full() {
-    local auto=() given=() a line name
-    for a in "$@"; do given+=("${a}"); done
-    while IFS= read -r line; do
-        [ -n "${line}" ] || continue
-        name="${line%%=*}"; name="${name%%:*}"
-        for a in "${given[@]+"${given[@]}"}"; do [ "${a%%[:=]*}" = "${name}" ] && continue 2; done
-        auto+=("${line}")
-    done < <(gpu_tuned__git_info_fields)
-    gpu_tuned_build_info_json "${given[@]+"${given[@]}"}" "${auto[@]+"${auto[@]}"}" "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    _gpu_tuned_py build-info-full "${GPU_TUNED_UPSTREAM_REF:-}" "$@"
 }
 
 # gpu_tuned_embed_build_info_json <elf> [name[:type]=value]... -- stamps <elf> with the JSON object built from

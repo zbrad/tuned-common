@@ -33,6 +33,11 @@ Commands (the bash function each serves):
     assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
     build-info-json [<name[:type]=value>...] gpu_tuned_build_info_json
     read-build-info <elf>                    gpu_tuned_read_build_info
+    build-info-full <upstream-ref> [<name[:type]=value>...]
+                                             gpu_tuned__build_info_full (errors as
+                                             gpu_tuned_build_info_json, as before)
+    git-provenance <fork-url> <build-info-tag> <upstream-ref>
+                                             gpu_tuned_git_provenance
     verify-build-info <file> <package> <version> [<section>]
                                              gpu_tuned_verify_build_info
     verify-resolves-in <ld-extra> [<dir> <elf> <lib-regex>...]
@@ -91,6 +96,7 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
 
 from collections.abc import Callable
+from datetime import datetime, timezone
 from json import loads
 from locale import LC_COLLATE, setlocale
 from locale import Error as LocaleError
@@ -105,6 +111,7 @@ from sys import stdout as sys_stdout
 from typing import TextIO
 
 from tuned_common.build_info import BuildInfo
+from tuned_common.checkout_provenance import CheckoutProvenance
 from tuned_common.cmake_cache import CMakeCache
 from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
@@ -182,6 +189,18 @@ class ShellCommands:
                 0,
                 _ANY,
                 self.build_info_json,
+            ),
+            "build-info-full": (
+                "gpu_tuned_build_info_json",
+                1,
+                _ANY,
+                self.build_info_full,
+            ),
+            "git-provenance": (
+                "gpu_tuned_git_provenance",
+                3,
+                3,
+                self.git_provenance,
             ),
             "read-build-info": (
                 "gpu_tuned_read_build_info",
@@ -531,6 +550,31 @@ class ShellCommands:
             self._print(BuildInfo.json_text(args))
         except ValueError as error:
             raise _Refused(str(error)) from None
+
+    def build_info_full(self, args: list[str]) -> None:
+        """The JSON stamp: the given fields, the checkout's git fields, "built".
+
+        A given field drops the automatic one of the same name (the part before the
+        first ":" or "="); the given ones come first, as in bash.
+        """
+        upstream_ref, given = args[0], args[1:]
+        names = {field.split("=", 1)[0].split(":", 1)[0] for field in given}
+        auto = [
+            line
+            for line in CheckoutProvenance(Path(".")).fields("", upstream_ref)
+            if line.split("=", 1)[0].split(":", 1)[0] not in names
+        ]
+        built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            self._print(BuildInfo.json_text([*given, *auto, f"built={built}"]))
+        except ValueError as error:
+            raise _Refused(str(error)) from None
+
+    def git_provenance(self, args: list[str]) -> None:
+        """The provenance line, no newline; never fails."""
+        fork_url, build_tag, upstream_ref = args
+        line = CheckoutProvenance(Path(".")).line(fork_url, build_tag, upstream_ref)
+        self._stdout.write(line)
 
     def read_build_info(self, args: list[str]) -> None:
         """The stamp of an ELF file as one line of JSON."""
