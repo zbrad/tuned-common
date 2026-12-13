@@ -4,15 +4,13 @@ Port of gpu_tuned_native_tag_fields, gpu_tuned_newest_release_tag and
 gpu_tuned_check_release_tag from tuned-common.sh (2026-12-12), one grammar for all
 three:
 
-    v1.0.1-dev.12431+20261116.0.gb10.cu134  1.0.1 dev 12431 20261116 0 gb10 cu134
-    v1.0.0+20261116.2.rtx50-win.cu134       1.0.0 release - 20261116 2 rtx50-win cu134
-    v1.0.0-20261115.1-gb10-cu134            1.0.0 release - 20261115 1 gb10 cu134
-    v0.20261011.0-gb10-cu134                0 release - 20261011 0 gb10 cu134
+    v1.0.0-20261115.1-gb10-cu134            1.0.0 20261115 1 gb10 cu134
+    v0.20261011.0-gb10-cu134                0 20261011 0 gb10 cu134
 
-The two older forms predate channels and read as release builds; an impossible date
-reads as no tag. Ranking is SemVer precedence (each version part a number, a release
-above the dev builds of its version, dev builds by upstream build number), then date,
-then sequence, never list order; ties keep the first tag listed, as bash did.
+An impossible date reads as no tag. Ranking is by upstream version (each part a
+number), then date, then sequence, never list order; ties keep the first tag listed,
+as bash did. The SemVer form and its release/dev channels (2026-11-16) were dropped on
+2026-12-12 (user decision); no release ever used them.
 """
 
 from logging import getLogger
@@ -25,10 +23,6 @@ from tuned_common.release_label import ReleaseLabel
 
 logger = getLogger(__name__)
 
-_SEMVER = (
-    r"v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(-dev\.(0|[1-9][0-9]*))?"
-    r"\+(([1-9][0-9]{7})\.(0|[1-9][0-9]*)\.([a-z][a-z0-9]*(-[a-z0-9]+)*)\.(cu[0-9]+))"
-)
 _V0 = r"v0\.([1-9][0-9]{7})\.(0|[1-9][0-9]*)-([a-z][a-z0-9]*(-[a-z0-9]+)*)-(cu[0-9]+)"
 _VERSIONED = (
     r"v((0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,3})-([1-9][0-9]{7})\.(0|[1-9][0-9]*)-"
@@ -37,11 +31,9 @@ _VERSIONED = (
 
 
 class _Fields(NamedTuple):
-    """The parts of a dated native tag; build is "-" outside the dev channel."""
+    """The parts of a dated native tag."""
 
     version: str
-    channel: str
-    build: str
     date: str
     seq: str
     variant: str
@@ -59,27 +51,11 @@ class NativeTag:
     def fields(tag: str) -> Optional[_Fields]:
         """The fields of a dated native tag, or None for anything else."""
         found: Optional[_Fields] = None
-        semver = fullmatch(_SEMVER, tag)
-        if semver is not None:
-            dev = semver.group(5) is not None
-            found = _Fields(
-                semver.group(1),
-                "dev" if dev else "release",
-                semver.group(6) if dev else "-",
-                semver.group(8),
-                semver.group(9),
-                semver.group(10),
-                semver.group(12),
-            )
-        elif (v0 := fullmatch(_V0, tag)) is not None:
-            found = _Fields(
-                "0", "release", "-", v0.group(1), v0.group(2), v0.group(3), v0.group(5)
-            )
+        if (v0 := fullmatch(_V0, tag)) is not None:
+            found = _Fields("0", v0.group(1), v0.group(2), v0.group(3), v0.group(5))
         elif (versioned := fullmatch(_VERSIONED, tag)) is not None:
             found = _Fields(
                 versioned.group(1),
-                "release",
-                "-",
                 versioned.group(5),
                 versioned.group(6),
                 versioned.group(7),
@@ -91,7 +67,7 @@ class NativeTag:
 
     @staticmethod
     def newest(
-        tags: list[str], variant: str, cuda: str, channel: str = "release"
+        tags: list[str], variant: str, cuda: str
     ) -> tuple[Optional[str], Optional[str]]:
         """(the newest tag for <variant> <cuda>, a note to show), (None, None) if none.
 
@@ -99,18 +75,14 @@ class NativeTag:
         tag for that variant and toolkit exists at all, with a note.
 
         Raises:
-            ValueError: a bad variant, toolkit tag or channel.
+            ValueError: a bad variant or toolkit tag.
         """
         if (
             not BuildTarget.valid_variant(variant)
             or "\n" in variant
             or fullmatch(r"cu[0-9]+", cuda) is None
-            or channel not in ("release", "dev")
         ):
-            raise ValueError(
-                f"need <variant> <cuNNN> [release|dev], got '{variant}' '{cuda}' "
-                f"'{channel}'"
-            )
+            raise ValueError(f"need <variant> <cuNNN>, got '{variant}' '{cuda}'")
         legacy_re = rf"v[0-9].*-{escape(variant)}-{escape(cuda)}(-g[0-9a-f]+)?"
         best: Optional[str] = None
         best_key = ""
@@ -122,8 +94,6 @@ class NativeTag:
                 if (found.variant, found.cuda) != (variant, cuda):
                     continue
                 dated = True
-                if channel != "dev" and found.channel != "release":
-                    continue
                 key = NativeTag._rank(found)
                 if best is None or key > best_key:
                     best, best_key = tag, key
@@ -157,12 +127,7 @@ class NativeTag:
 
     @staticmethod
     def _rank(found: _Fields) -> str:
-        """bash's ranking key: 4 version parts, channel, build, date, sequence."""
+        """bash's ranking key: 4 version parts, date, sequence."""
         parts = [*found.version.split("."), "0", "0", "0", "0"]
         version_key = "".join(f"{int(p):012d}" for p in parts)[:48]
-        release = found.channel == "release"
-        build = 0 if release else int(found.build)
-        return (
-            f"{version_key} {1 if release else 0} {build:012d} {found.date} "
-            f"{int(found.seq):012d}"
-        )
+        return f"{version_key} {found.date} {int(found.seq):012d}"

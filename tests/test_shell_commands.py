@@ -70,7 +70,6 @@ def _tag(work: Path, name: str, push: bool = True) -> None:
         ("0.7.0+gb10.cu134.20261010.12", "20261010.12\n"),
         ("0.7.0+gb10.cu134.20261010.0", "20261010\n"),
         ("v1.0.0-20261114.2-rtx50-win-cu134", "20261114.2\n"),
-        ("v1.0.1-dev.12431+20261116.1.gb10.cu134", "20261116.1\n"),
     ],
 )
 def test_date_label_prints_label_of_version_or_tag(

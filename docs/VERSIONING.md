@@ -209,7 +209,19 @@ v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda>     e.g. v1.0.0-20261114
   upstream version with `git describe --match 'v[0-9]*.[0-9]*.[0-9]*-[0-9]*' --exclude 'v0.*'`, which
   would match our own `v2.32.6-<date>...` tags; change that exclude before nccl migrates.
 
-### SemVer tags and release/dev channels (user decisions 2026-11-16)
+### SemVer tags and release/dev channels (user decisions 2026-11-16; dropped 2026-12-12)
+
+**Dropped 2026-12-12 (user decision): the 2026-11-13 form above is the one native tag form.**
+No release ever used the SemVer form (no tag of that shape in the zbrad native or wheel repos, checked
+with `git ls-remote --tags`) and no consumer script called its writer or asked for a channel. So
+`gpu_tuned_native_semver_tag`, `gpu_tuned_upstream_channel`, the `[release|dev]` argument of
+`gpu_tuned_newest_release_tag` and the SemVer reader branches were removed:
+`gpu_tuned_native_tag_fields` now prints five fields, `<version> <date> <seq> <variant> <cuda-tag>`. A
+SemVer-shaped tag now carries no date label, so the release-tag check refuses it.
+`GPU_TUNED_PRERELEASE` (publish as a GitHub pre-release, never marked Latest) is not part of this and
+stays. The first problem named below is still open: a build of upstream's main past a release still
+names that release in its tag. The rest of this section is the record of the dropped design, not
+current behaviour.
 
 The 2026-11-13 form has two problems. A build of upstream's main 72 commits past v1.0.0 still reads
 `v1.0.0-<date>...`, as if it were v1.0.0. And under SemVer `v1.0.0-20261115.1` is a *pre-release of*

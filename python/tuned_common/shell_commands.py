@@ -39,7 +39,7 @@ Commands (the bash function each serves):
     audit-pinned <pip-cmd> [<pkg>=<tag>...]  gpu_tuned_audit_pinned
     audit-stray <pip-cmd> [<pkg>...]         gpu_tuned_audit_stray
     native-tag-fields <tag>                  gpu_tuned_native_tag_fields
-    newest-release-tag <variant> <cuNNN> <channel>   (tags on stdin)
+    newest-release-tag <variant> <cuNNN>     (tags on stdin)
                                              gpu_tuned_newest_release_tag
     check-release-tag <tag>                  gpu_tuned_check_release_tag
     require-clean-tree <pwd>                 gpu_tuned_require_clean_tree
@@ -202,8 +202,8 @@ class ShellCommands:
             ),
             "newest-release-tag": (
                 "gpu_tuned_newest_release_tag",
-                3,
-                3,
+                2,
+                2,
                 self.newest_release_tag,
             ),
             "check-release-tag": (
@@ -545,7 +545,7 @@ class ShellCommands:
         self._print(found.line())
 
     def newest_release_tag(self, args: list[str]) -> None:
-        """The newest tag on stdin for <variant> <cuda> <channel>; rc 1 if none."""
+        """The newest tag on stdin for <variant> <cuda>; rc 1 if none."""
         try:
             NativeTag.newest([], *args)
         except ValueError as error:

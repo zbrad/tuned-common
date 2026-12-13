@@ -23,15 +23,11 @@ _VARIANT = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 _INT = r"(?:0|[1-9][0-9]*)"
 _SEQ_RE = re.compile(rf"^{_INT}$")
 _VERSION_RE = re.compile(rf"^{_INT}(?:\.{_INT}){{0,3}}$")
-# The four forms gpu_tuned_date_label reads, in the order it tries them.
+# The three forms gpu_tuned_date_label reads, in the order it tries them.
 _WHEEL_RE = re.compile(rf"\.cu[0-9]+\.([1-9][0-9]{{7}})(?:\.({_INT}))?$")
 _TAG_V0_RE = re.compile(rf"^v0\.([1-9][0-9]{{7}})\.({_INT})-{_VARIANT}-cu[0-9]+$")
 _TAG_VERSION_RE = re.compile(
     rf"^v{_INT}(?:\.{_INT}){{0,3}}-([1-9][0-9]{{7}})\.({_INT})-{_VARIANT}-cu[0-9]+$"
-)
-_TAG_SEMVER_RE = re.compile(
-    rf"^v{_INT}\.{_INT}\.{_INT}(?:-dev\.{_INT})?\+([1-9][0-9]{{7}})\.({_INT})\."
-    rf"{_VARIANT}\.cu[0-9]+$"
 )
 
 
@@ -46,7 +42,7 @@ class ReleaseLabel:
         """
         match = _WHEEL_RE.search(version)
         if match is None:
-            for pattern in (_TAG_V0_RE, _TAG_VERSION_RE, _TAG_SEMVER_RE):
+            for pattern in (_TAG_V0_RE, _TAG_VERSION_RE):
                 match = pattern.match(version)
                 if match is not None:
                     break

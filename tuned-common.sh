@@ -1040,18 +1040,16 @@ gpu_tuned_verify_resolves_in() {
     return "${rc}"
 }
 
-# gpu_tuned_newest_release_tag <variant> <cuda-tag> [release|dev] -- reads release tags on stdin (one per line, in
-# any order) and prints the newest native tag for that variant and toolkit (gpu_tuned_native_tag_fields: the SemVer
-# form and both older dated forms). With "release" (the default) only release-channel tags count, and the two older
-# forms count as release; with "dev" both channels do. Ranked by SemVer precedence, each part compared as a number
-# (1.10.0 above 1.9.0; a release above the dev builds of the same version; dev builds by upstream build number), then
-# by date, then sequence (.10 above .2), never by list order. A tag in a pre-date form (v<ver>-<variant>-<cuda>[-g<sha>])
+# gpu_tuned_newest_release_tag <variant> <cuda-tag> -- reads release tags on stdin (one per line, in any order) and
+# prints the newest native tag for that variant and toolkit (gpu_tuned_native_tag_fields: both dated forms). Ranked by
+# upstream version, each part compared as a number (1.10.0 above 1.9.0; the older v0. form is version 0), then by
+# date, then sequence (.10 above .2), never by list order. A tag in a pre-date form (v<ver>-<variant>-<cuda>[-g<sha>])
 # is never preferred over a dated one; with no dated tag it falls back to the first such tag, with a NOTE on stderr,
 # so a consumer keeps working until a dated release exists (ARCHITECTURE.md E7). Prints nothing and returns 1 if no
 # tag matches at all.
 # Python since 2026-12-12: tuned_common.shell_commands (newest-release-tag, on NativeTag); the text above is its specification.
 gpu_tuned_newest_release_tag() {
-    _gpu_tuned_py newest-release-tag "${1:-}" "${2:-}" "${3:-release}"
+    _gpu_tuned_py newest-release-tag "${1:-}" "${2:-}"
 }
 
 # gpu_tuned_smoke_wheel <wheel> <dist-name> <import-name> [<stamp-section> <stamp-library>]
@@ -1286,8 +1284,8 @@ gpu_tuned_require_pushed() {
 # build/package first), not a legitimate case.
 #
 # GPU_TUNED_PRERELEASE=1 publishes it as a GitHub pre-release (`--prerelease`),
-# which GitHub never marks Latest: the dev channel (a build of upstream's main,
-# not of an upstream release tag). Unset or anything else: a normal release.
+# which GitHub never marks Latest (e.g. a dev build of upstream's main, not of an
+# upstream release tag). Unset or anything else: a normal release.
 #
 # Refuses to publish from a dirty tree (gpu_tuned_require_clean_tree), run
 # against the current directory's checkout, before anything reaches `gh`.
@@ -1519,10 +1517,6 @@ _gpu_tuned_py() {
     "${_GPU_TUNED_PY_BIN}" -I -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from tuned_common.shell_commands import ShellCommands; sys.exit(ShellCommands.main(sys.argv[1:]))' "${pkg}" "$@"
 }
 
-# The SemVer native tag (gpu_tuned_native_semver_tag). Groups: 1 X.Y.Z, 2-4 X Y Z, 5 "-dev.<n>", 6 n, 7 metadata,
-# 8 date, 9 seq, 10 variant, 12 cuda tag.
-_GPU_TUNED_SEMVER_TAG_RE='^v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))(-dev\.(0|[1-9][0-9]*))?\+(([1-9][0-9]{7})\.(0|[1-9][0-9]*)\.([a-z][a-z0-9]*(-[a-z0-9]+)*)\.(cu[0-9]+))$'
-
 # gpu_tuned_date_label <version-string> -- prints the "<YYYYMMDD>[.<seq>]" label
 # at the END of a date-form tuned version (e.g. "0.7.0+gb10.cu134.20261010.1" ->
 # "20261010.1"; ".0" and the older bare spelling both read as "20261010"), or nothing (still
@@ -1537,13 +1531,11 @@ gpu_tuned_date_label() {
 }
 
 # gpu_tuned_native_tag_version <tag> -- the upstream version a native release tag names:
-# "1.0.0" for v1.0.0-<date>.<seq>-<variant>-cu<cuda> and v1.0.0+<date>.<seq>.<variant>.cu<cuda>, "1.0.1" for the dev
-# tag v1.0.1-dev.<build>+... (the version core; gpu_tuned_native_tag_fields has the rest), "0" for the older
-# v0.<date>.<seq>-... form (which named no upstream version). Prints nothing (exit 0) for anything else.
+# "1.0.0" for v1.0.0-<date>.<seq>-<variant>-cu<cuda>, "0" for the older v0.<date>.<seq>-... form (which named no
+# upstream version). Prints nothing (exit 0) for anything else.
 gpu_tuned_native_tag_version() {
     local t="${1:-}"
     [[ -n "$(gpu_tuned_date_label "${t}")" ]] || return 0
-    if [[ "${t}" =~ ${_GPU_TUNED_SEMVER_TAG_RE} ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
     if [[ "${t}" =~ ^v0\.[1-9][0-9]{7}\. ]]; then printf '0\n'; return 0; fi
     if [[ "${t}" =~ ^v([0-9.]+)-[1-9][0-9]{7}\. ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; fi
     return 0
@@ -1565,81 +1557,14 @@ gpu_tuned_native_tag() {
 }
 
 # gpu_tuned_native_tag_fields <tag> -- one parser for every dated native tag form. Prints one line,
-# "<version> <channel> <dev-build> <date> <seq> <variant> <cuda-tag>", and exit 0; prints nothing and returns 1 for
-# anything else. <channel> is release or dev; <dev-build> is the upstream build number of a dev tag, "-" otherwise.
-#   v1.0.1-dev.12431+20261116.0.gb10.cu134  -> 1.0.1 dev 12431 20261116 0 gb10 cu134   (SemVer, 2026-11-16)
-#   v1.0.0+20261116.2.rtx50-win.cu134       -> 1.0.0 release - 20261116 2 rtx50-win cu134
-#   v1.0.0-20261115.1-gb10-cu134            -> 1.0.0 release - 20261115 1 gb10 cu134    (2026-11-13 form)
-#   v0.20261011.0-gb10-cu134                -> 0 release - 20261011 0 gb10 cu134        (older form, version 0)
-# The two older forms predate channels and read as release builds. An impossible date reads as no tag.
+# "<version> <date> <seq> <variant> <cuda-tag>", and exit 0; prints nothing and returns 1 for anything else.
+#   v1.0.0-20261115.1-gb10-cu134            -> 1.0.0 20261115 1 gb10 cu134    (2026-11-13 form)
+#   v0.20261011.0-gb10-cu134                -> 0 20261011 0 gb10 cu134        (older form, version 0)
+# An impossible date reads as no tag. Until 2026-12-12 it also read the SemVer form and printed a channel and a
+# dev-build column (7 fields); both went with that form (user decision, docs/VERSIONING.md).
 # Python since 2026-12-12: tuned_common.shell_commands (native-tag-fields, on NativeTag); the text above is its specification.
 gpu_tuned_native_tag_fields() {
     _gpu_tuned_py native-tag-fields "${1:-}"
-}
-
-# gpu_tuned_native_semver_tag <variant> <cuda-tag> <label> <X.Y.Z> [<dev-build>] -- the SemVer release tag of a
-# native build (design 2026-11-16, docs/VERSIONING.md "Channels"). Without <dev-build>, a release-channel build of
-# upstream release X.Y.Z: v1.0.0+20261116.0.gb10.cu134. With it, a dev-channel build of upstream's main:
-# v1.0.1-dev.12431+20261116.0.gb10.cu134, where X.Y.Z is the next version and <dev-build> the upstream build number
-# (gpu_tuned_upstream_channel prints both). Everything after "+" is build metadata, which SemVer ignores for
-# precedence, so 1.0.0+... < 1.0.1-dev.12431+... < 1.0.1-dev.12500+... < 1.0.1+... . <label> is from
-# gpu_tuned_allocate_date_label; the sequence is always written. The variant may be hyphenated (rtx50-win).
-gpu_tuned_native_semver_tag() {
-    local variant="${1:-}" cuda_tag="${2:-}" label="${3:-}" version="${4:-}" build="${5:-}" date seq
-    date="${label%%.*}"
-    seq="$(gpu_tuned_label_seq "${label}")"
-    if ! gpu_tuned_valid_variant "${variant}" || [[ ! "${cuda_tag}" =~ ^cu[0-9]+$ ]] \
-        || ! gpu_tuned_valid_date "${date}" || [[ ! "${seq}" =~ ^(0|[1-9][0-9]*)$ ]] \
-        || [[ "${label}" != "${date}" && ( "${seq}" = 0 || "${label}" != "${date}.${seq}" ) ]] \
-        || [[ ! "${version}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-        || [[ -n "${build}" && ! "${build}" =~ ^[1-9][0-9]*$ ]]; then
-        echo "ERROR: gpu_tuned_native_semver_tag: need <variant> <cuNNN> <YYYYMMDD[.seq]> <X.Y.Z> [<dev-build>], got '${variant}' '${cuda_tag}' '${label}' '${version}' '${build}'." >&2
-        return 1
-    fi
-    printf 'v%s%s+%s.%s.%s.%s\n' "${version}" "${build:+-dev.${build}}" "${date}" "${seq}" "${variant}" "${cuda_tag}"
-}
-
-# gpu_tuned_upstream_channel <dir> <upstream-ref> [<declared-version>] -- which channel a build of <dir>'s HEAD
-# belongs to, from the source alone (design 2026-11-16). Prints one line:
-#   "release <X.Y.Z> <build> <base> <last-release-tag>"   HEAD's upstream base is the commit of upstream tag vX.Y.Z
-#   "dev <next X.Y.Z> <build> <base> <last-release-tag>"  anything after it
-# <base> is `git merge-base HEAD <upstream-ref>`; <build> is `git rev-list --count <base>` (upstream's own b<N>
-# number: our fork's commits are not counted); the last release is the highest upstream tag that is exactly
-# v<X>.<Y>.<Z> and an ancestor of <base>. Our own tags always carry a suffix, so they never match. <next> is the last
-# release with the patch number plus one, or <declared-version> (what upstream's source names, e.g. CMakeLists.txt)
-# when that is higher. Fails closed (rc 1, nothing on stdout): a shallow clone (the count would be wrong), an
-# unreadable <upstream-ref>, or no release tag (fetch them: git fetch <upstream> --tags).
-gpu_tuned_upstream_channel() {
-    local dir="${1:-}" ref="${2:-}" declared="${3:-}" fn="gpu_tuned_upstream_channel" base build last last_commit x y z next
-    if [[ -z "${dir}" || -z "${ref}" ]]; then
-        echo "ERROR: ${fn}: usage: ${fn} <dir> <upstream-ref> [<declared-version>]" >&2; return 1
-    fi
-    if [[ "$(git -C "${dir}" rev-parse --is-shallow-repository 2>/dev/null)" != false ]]; then
-        echo "ERROR: ${fn}: ${dir} is not a full git clone (shallow or not a repository); the upstream build number would be wrong." >&2; return 1
-    fi
-    git -C "${dir}" rev-parse -q --verify "${ref}^{commit}" >/dev/null \
-        || { echo "ERROR: ${fn}: cannot read upstream ref '${ref}' in ${dir}; fetch it first." >&2; return 1; }
-    base="$(git -C "${dir}" merge-base HEAD "${ref}")" \
-        || { echo "ERROR: ${fn}: HEAD shares no history with ${ref}." >&2; return 1; }
-    build="$(git -C "${dir}" rev-list --count "${base}")" || return 1
-    last="$(git -C "${dir}" tag --list 'v*' --merged "${base}" \
-        | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | sort -V | tail -1 || true)"
-    if [[ -z "${last}" ]]; then
-        echo "ERROR: ${fn}: no upstream release tag v<X>.<Y>.<Z> is an ancestor of the upstream base ${base:0:9}; fetch upstream's tags (git fetch <upstream> --tags)." >&2; return 1
-    fi
-    last_commit="$(git -C "${dir}" rev-parse "${last}^{commit}")" || return 1
-    if [[ "${last_commit}" == "${base}" ]]; then
-        printf 'release %s %s %s %s\n' "${last#v}" "${build}" "${base}" "${last}"; return 0
-    fi
-    IFS=. read -r x y z <<< "${last#v}"
-    next="${x}.${y}.$((z + 1))"
-    if [[ -n "${declared}" ]]; then
-        if [[ ! "${declared}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "ERROR: ${fn}: declared version '${declared}' is not X.Y.Z." >&2; return 1
-        fi
-        [[ "$(printf '%s\n%s\n' "${next}" "${declared}" | sort -V | tail -1)" == "${declared}" ]] && next="${declared}"
-    fi
-    printf 'dev %s %s %s %s\n' "${next}" "${build}" "${base}" "${last}"
 }
 
 # gpu_tuned_nvcc_compact [cuda-home] -- the CUDA release that <cuda-home>/bin/nvcc reports,

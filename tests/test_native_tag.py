@@ -15,21 +15,14 @@ from tuned_common.shell_commands import ShellCommands
 @mark.parametrize(
     "tag,line",
     [
-        (
-            "v1.0.1-dev.12431+20261116.0.gb10.cu134",
-            "1.0.1 dev 12431 20261116 0 gb10 cu134",
-        ),
-        (
-            "v1.0.0+20261116.2.rtx50-win.cu134",
-            "1.0.0 release - 20261116 2 rtx50-win cu134",
-        ),
-        ("v1.0.0-20261115.1-gb10-cu134", "1.0.0 release - 20261115 1 gb10 cu134"),
-        ("v0.20261011.0-gb10-cu134", "0 release - 20261011 0 gb10 cu134"),
-        ("v1.2.3.4-20261115.1-gb10-cu134", "1.2.3.4 release - 20261115 1 gb10 cu134"),
+        ("v1.0.0-20261115.1-gb10-cu134", "1.0.0 20261115 1 gb10 cu134"),
+        ("v0.20261011.0-gb10-cu134", "0 20261011 0 gb10 cu134"),
+        ("v1.2.3.4-20261115.1-gb10-cu134", "1.2.3.4 20261115 1 gb10 cu134"),
+        ("v1.0.0-20261114.0-rtx50-win-cu134", "1.0.0 20261114 0 rtx50-win cu134"),
     ],
 )
 def test_fields_reads_every_dated_form(tag: str, line: str) -> None:
-    """The SemVer forms (both channels) and both older dated forms."""
+    """Both dated forms: the upstream-version one and the older v0. one."""
     found = NativeTag.fields(tag)
     assert found is not None and found.line() == line
 
@@ -44,6 +37,8 @@ def test_fields_reads_every_dated_form(tag: str, line: str) -> None:
         "v1.0.0-20261115.1-GB10-cu134",
         "v3.1-gb10-cu134",  # pre-date form
         "v1.0.0-20261115.1-gb10-cu134\n",
+        "v1.0.1-dev.12431+20261116.0.gb10.cu134",  # SemVer, dropped 2026-12-12
+        "v1.0.0+20261116.2.rtx50-win.cu134",
     ],
 )
 def test_fields_refuses_anything_else(tag: str) -> None:
@@ -51,32 +46,32 @@ def test_fields_refuses_anything_else(tag: str) -> None:
     assert NativeTag.fields(tag) is None
 
 
-def test_newest_ranks_by_semver_then_date_then_seq() -> None:
-    """1.10 above 1.9, release above its dev builds, .10 above .2, not list order."""
+def test_newest_ranks_by_version_then_date_then_seq() -> None:
+    """1.10 above 1.9, any version above v0., .10 above .2, not list order."""
     tags = [
-        "v1.9.0+20270101.0.gb10.cu134",
-        "v1.10.0-dev.5+20260101.0.gb10.cu134",
-        "v1.10.0+20260101.2.gb10.cu134",
-        "v1.10.0+20260101.10.gb10.cu134",
-        "v2.0.0+20270101.0.gb10.cu135",
+        "v1.9.0-20270101.0-gb10-cu134",
+        "v0.20280101.0-gb10-cu134",
+        "v1.10.0-20260101.2-gb10-cu134",
+        "v1.10.0-20260101.10-gb10-cu134",
+        "v2.0.0-20270101.0-gb10-cu135",
     ]
     assert NativeTag.newest(tags, "gb10", "cu134") == (
-        "v1.10.0+20260101.10.gb10.cu134",
+        "v1.10.0-20260101.10-gb10-cu134",
         None,
     )
 
 
-def test_newest_dev_channel_counts_dev_builds() -> None:
-    """With dev, a later dev build of the next version wins; release skips it."""
+def test_newest_v0_only_ranks_by_date_then_seq() -> None:
+    """The older form alone (cuvs, faiss, raft today): newest date, then sequence."""
     tags = [
-        "v1.0.0+20261116.0.gb10.cu134",
-        "v1.0.1-dev.12431+20261116.0.gb10.cu134",
-        "v1.0.1-dev.12500+20261110.0.gb10.cu134",
+        "v0.20261019.0-gb10-cu134",
+        "v0.20261028.0-gb10-cu134",
+        "v0.20261015.0-gb10-cu133",
     ]
-    assert NativeTag.newest(tags, "gb10", "cu134", "dev")[0] == (
-        "v1.0.1-dev.12500+20261110.0.gb10.cu134"
+    assert NativeTag.newest(tags, "gb10", "cu134") == (
+        "v0.20261028.0-gb10-cu134",
+        None,
     )
-    assert NativeTag.newest(tags, "gb10", "cu134")[0] == "v1.0.0+20261116.0.gb10.cu134"
 
 
 def test_newest_falls_back_to_pre_date_tag_with_note() -> None:
@@ -88,22 +83,18 @@ def test_newest_falls_back_to_pre_date_tag_with_note() -> None:
     assert note is not None and note.startswith("NOTE: no date-label gb10-cu134")
 
 
-def test_newest_dated_dev_only_blocks_pre_date_fallback() -> None:
-    """A dated dev tag exists: release finds nothing, and no pre-date fallback."""
+def test_newest_semver_tag_is_not_a_dated_tag() -> None:
+    """A SemVer tag (dropped 2026-12-12) is ignored: the pre-date fallback is used."""
     tags = ["v1.0.1-dev.1+20261116.0.gb10.cu134", "v3.1-gb10-cu134"]
-    assert NativeTag.newest(tags, "gb10", "cu134") == (None, None)
+    tag, note = NativeTag.newest(tags, "gb10", "cu134")
+    assert tag == "v3.1-gb10-cu134" and note is not None
 
 
-@mark.parametrize(
-    "variant,cuda,channel",
-    [("BAD", "cu134", "release"), ("gb10", "134", "release"), ("gb10", "cu1", "x")],
-)
-def test_newest_bad_arguments_are_refused(
-    variant: str, cuda: str, channel: str
-) -> None:
-    """A bad variant, toolkit tag or channel is a ValueError naming all three."""
-    with raises(ValueError, match="need <variant> <cuNNN> \\[release\\|dev\\]"):
-        NativeTag.newest([], variant, cuda, channel)
+@mark.parametrize("variant,cuda", [("BAD", "cu134"), ("gb10", "134"), ("gb10", "cu")])
+def test_newest_bad_arguments_are_refused(variant: str, cuda: str) -> None:
+    """A bad variant or toolkit tag is a ValueError naming both."""
+    with raises(ValueError, match="need <variant> <cuNNN>, got"):
+        NativeTag.newest([], variant, cuda)
 
 
 def test_release_tag_problem_dated_passes_undated_fails() -> None:
@@ -123,14 +114,19 @@ def _run(stdin: str, *argv: str) -> tuple[int, str, str]:
 def test_command_newest_ignores_unterminated_last_line() -> None:
     """As bash's `while read`: a last line without a newline is not read."""
     tags = "v3.1-gb10-cu134\nv1.0.0-20261115.1-gb10-cu134"
-    rc, out, err = _run(tags, "newest-release-tag", "gb10", "cu134", "release")
+    rc, out, err = _run(tags, "newest-release-tag", "gb10", "cu134")
     assert (rc, out) == (0, "v3.1-gb10-cu134\n")
     assert err.startswith("NOTE: ")
 
 
 def test_command_newest_no_match_is_silent_rc_1() -> None:
     """Nothing for the pair: rc 1, nothing printed."""
-    assert _run("", "newest-release-tag", "gb10", "cu134", "release") == (1, "", "")
+    assert _run("", "newest-release-tag", "gb10", "cu134") == (1, "", "")
+
+
+def test_command_newest_channel_argument_is_a_usage_error() -> None:
+    """The release|dev argument went with the SemVer form (2026-12-12)."""
+    assert _run("", "newest-release-tag", "gb10", "cu134", "release")[0] == 64
 
 
 def test_command_check_release_tag_refuses_undated_tag() -> None:
