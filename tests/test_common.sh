@@ -1170,6 +1170,63 @@ fk="$(mktemp -d)"; mkdir -p "${fk}/bin"; : > "${fk}/lib.so"
 printf '#!/bin/bash\n[[ "$1" == --list-elf ]] || exit 0\nfor i in $(seq 1 400); do echo "ELF file    $i: lib.so.1.0.1.sm_121a.cubin"; done\n' > "${fk}/bin/cuobjdump"; chmod +x "${fk}/bin/cuobjdump"
 check "has_device_code: a 400-line listing is yes on every one of 200 runs (no SIGPIPE under pipefail)" 0 "-" "^200$" "${pre}; n=0; for i in \$(seq 1 200); do CUDA_HOME='${fk}' gpu_tuned_so_has_device_code '${fk}/lib.so' && n=\$((n+1)); done; echo \$n"
 rm -rf "${fk}"
+# --- verify_jit_cache (flashinfer full_test's jit-cache gate, phase 3 E4): a cuobjdump shim keyed by each file's first line ---
+jc="$(mktemp -d)"; mkdir -p "${jc}/cuda/bin" "${jc}/fake" "${jc}/site/data/a" "${jc}/site/jit/b"
+cat > "${jc}/cuda/bin/cuobjdump" <<'SHIM'
+#!/bin/bash
+f="$2"; kind="$(head -1 "$f")"
+case "$1/${kind}" in
+  --list-elf/dev|--list-elf/ptx|--list-elf/ptxfail|--list-elf/quoted) echo "ELF file    1: k.1.sm_121a.cubin" ;;
+  --list-elf/sm120) echo "ELF file    1: k.1.sm_120a.cubin" ;;
+  --list-elf/multi) printf '%s\n' "ELF file    1: k.1.sm_120a.cubin" "ELF file    2: k.2.sm_121a.cubin" ;;
+  --list-ptx/ptx) echo "PTX file    1: k.1.sm_121a.ptx" ;;
+  --list-ptx/ptxfail) echo "cuobjdump fatal   : boom in '$f'" >&2; exit 1 ;;
+  --list-ptx/dev|--list-ptx/quoted|--list-ptx/sm120|--list-ptx/multi) echo "cuobjdump info    : No PTX file found to extract from '$f'. You may try with -all option." ;;
+  */host) echo "cuobjdump info    : File '$f' does not contain device code"; exit 255 ;;
+  *) echo "cuobjdump fatal   : Invalid fatbin header in '$f'" >&2; exit 1 ;;
+esac
+SHIM
+chmod +x "${jc}/cuda/bin/cuobjdump"
+printf '#!/bin/sh\necho "$1" >> "%s/ldd.log"\ncat "${FAKE_LDD_OUT:-/dev/null}"\n' "${jc}" > "${jc}/fake/ldd"; chmod +x "${jc}/fake/ldd"
+mkdir -p "${jc}/other"; : > "${jc}/other/libcudart.so.13"
+printf '%s\n' "	libcudart.so.13 => ${jc}/other/libcudart.so.13 (0x1)" > "${jc}/ldd.bad"
+mk() { mkdir -p "$(dirname "${jc}/$1")"; echo "$2" > "${jc}/$1"; }
+mk site/data/a/libd1.so dev; mk site/jit/b/libd2.so dev; mk site/jit/b/libh.so host
+# As flashinfer calls it: not under set -e (a || list), so the ERR trap stays quiet on rc 1.
+jcall() { printf "CUDA_HOME='%s/cuda' GPU_TUNED_TOOLKIT_LIB_DIR='%s/cuda/lib' PATH='%s/cuda/bin:%s/fake':\$PATH gpu_tuned_verify_jit_cache 12.1a '%s/site' %s" "${jc}" "${jc}" "${jc}" "${jc}" "${jc}" "$1"; }
+jr() { printf "%s; %s || exit \$?" "${pre}" "$(jcall "$1")"; }
+jp() { printf "%s; { %s || true; } %s" "${pre}" "$(jcall "$1")" "$2"; }
+J="'${jc}/site/data' '${jc}/site/jit' '${jc}/site/missing'"
+check "verify_jit_cache: device modules single-arch with no PTX pass; host-only counted; a missing dir is skipped" 0 "-" \
+  "^  checked 3 jit-cache shared objects \\(1 host-only; the rest single-arch 12\\.1a, no PTX\\)$" "$(jr "${J}")"
+check "verify_jit_cache: the toolkit line names CUDA_HOME" 0 "-" "^  ok:   toolkit libraries resolve under .*/cuda$" "$(jr "${J}")"
+rm -f "${jc}/ldd.log"
+check "verify_jit_cache: the toolkit check runs on the last device module in sort order" 0 "-" "^${jc}/site/jit/b/libd2\\.so$" \
+  "$(jp "${J}" ">/dev/null; cat '${jc}/ldd.log'")"
+check "verify_jit_cache: a dependency from another CUDA tree fails the toolkit line" 1 "libcudart\\.so\\.13 resolves to .*/other/libcudart\\.so\\.13, not under" \
+  "^  FAIL: toolkit libraries do not resolve under " "export FAKE_LDD_OUT='${jc}/ldd.bad'; $(jr "${J}")"
+check "verify_jit_cache: no arguments is refused" 1 "need <arch> <display-prefix> <dir>\\.\\.\\." "-" "${pre}; gpu_tuned_verify_jit_cache 12.1a '${jc}/site'"
+check "verify_jit_cache: no shared object found fails, still printing the summary" 1 "-" "^  FAIL: no shared objects in the installed jit-cache$" "$(jr "'${jc}/site/missing'")"
+check "verify_jit_cache: with no device module the toolkit line fails" 1 "-" "^  FAIL: toolkit libraries do not resolve under " "$(jr "'${jc}/site/jit/b/libh.so'")"
+mk site/jit/c/libarch.so sm120; mk site/jit/c/libmulti.so multi; mk site/jit/c/libptx.so ptx; mk site/jit/c/libpf.so ptxfail
+mk site/jit/c/lib_sm_121a_quoted.so quoted
+C="'${jc}/site/jit/c'"
+check "verify_jit_cache: another arch fails, naming the file without the prefix" 1 "is not built for sm_121a \\(found: sm_120a\\)" \
+  "^  FAIL: jit/c/libarch\\.so is not exactly 12\\.1a$" "$(jr "${C}")"
+check "verify_jit_cache: a multi-arch module fails" 1 "libmulti\\.so embeds MULTIPLE arch targets" "^  FAIL: jit/c/libmulti\\.so is not exactly 12\\.1a$" "$(jr "${C}")"
+check "verify_jit_cache: PTX entries fail" 1 "." "^  FAIL: jit/c/libptx\\.so embeds PTX$" "$(jr "${C}")"
+check "verify_jit_cache: a failing cuobjdump --list-ptx fails with its message" 1 "." \
+  "^  FAIL: cuobjdump --list-ptx failed on jit/c/libpf\\.so: cuobjdump fatal   : boom in '.*libpf\\.so'$" "$(jr "${C}")"
+check "verify_jit_cache: sm_<arch> in a quoted file name is not PTX" 0 "-" "^0$" "$(jp "${C}" "2>/dev/null | grep -c quoted || true")"
+check "verify_jit_cache: an arch ERROR line comes just before its FAIL line" 0 "-" "^  FAIL: jit/c/libarch\\.so is not exactly 12\\.1a$" \
+  "$(jp "${C}" "2>&1 | grep -A1 'libarch.so is not built' | tail -1")"
+check "verify_jit_cache: every file is counted, in sort order of the FAIL lines" 0 "-" "^libarch libmulti libpf libptx$" \
+  "$(jp "${C}" "2>/dev/null | sed -n 's|^  FAIL: .*jit/c/\\(lib[a-z]*\\)\\.so.*|\\1|p' | paste -sd' '")"
+rm -rf "${jc}/site/jit/c"
+mk site/jit/d/libjunk.so junk
+check "verify_jit_cache: a module cuobjdump cannot classify is counted as host-only (fail-open in the loop it was copied from)" 0 "could not classify .*libjunk\\.so" \
+  "^  checked 4 jit-cache shared objects \\(2 host-only;" "$(jr "${J}")"
+rm -rf "${jc}"
 if ! command -v cmake >/dev/null 2>&1 || ! command -v gcc >/dev/null 2>&1; then
     skip "so_names_cmake: axis marks" "needs cmake and gcc; NOT verified on this machine"
 else

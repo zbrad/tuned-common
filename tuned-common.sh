@@ -1468,6 +1468,37 @@ gpu_tuned_so_has_device_code() {
     _gpu_tuned_py so-has-device-code "${CUDA_HOME:-}" "${1:-}"
 }
 
+# gpu_tuned_verify_jit_cache <arch> <display-prefix> <dir>... -- the jit-cache gate of flashinfer's tuned/full_test.sh
+# (2026-12-13, phase 3 E4): every shared object found under the <dir>s ("find -name '*.so'", in sort's order; a
+# missing <dir> is skipped) that has device code is single-arch <arch> (gpu_tuned_verify_arch, its OK line dropped)
+# and embeds no PTX (cuobjdump --list-ptx; a cuobjdump that fails is a failure, H4); a module with no device code is
+# counted as host-only. Then the toolkit libraries of the last module with device code resolve under CUDA_HOME
+# (gpu_tuned_verify_toolkit_libs). File names in the "  FAIL:" lines drop "<display-prefix>/". Prints one
+# "  FAIL: ..." line per failure, the "  checked N jit-cache shared objects ..." summary and the toolkit line on
+# stdout, the checks' own ERROR lines on stderr; rc 1 on any failure, or when no shared object is found.
+gpu_tuned_verify_jit_cache() {
+    local arch="${1:-}" prefix="${2:-}" rc=0 so n=0 host_only=0 ptx any=""
+    [[ -n "${arch}" && $# -ge 3 ]] || { echo "ERROR: gpu_tuned_verify_jit_cache: need <arch> <display-prefix> <dir>..." >&2; return 1; }
+    shift 2
+    while IFS= read -r so; do
+        n=$((n + 1))
+        # A host-only module (no device code) has nothing to check for arch or PTX.
+        gpu_tuned_so_has_device_code "${so}" || { host_only=$((host_only + 1)); continue; }
+        any="${so}"
+        gpu_tuned_verify_arch "${so}" "${arch}" >/dev/null || { echo "  FAIL: ${so#"${prefix}"/} is not exactly ${arch}"; rc=1; }
+        # A cuobjdump that cannot run or read the file is a failure, not "no PTX" (H4).
+        ptx="$(cuobjdump --list-ptx "${so}" 2>&1)" || { echo "  FAIL: cuobjdump --list-ptx failed on ${so#"${prefix}"/}: ${ptx}"; rc=1; continue; }
+        # Only cuobjdump's "PTX file <n>: <name>" entries are PTX: its "No PTX file found" message quotes the file name,
+        # which can itself contain sm_<arch> (0.7.4's cake_vsa_sm120_*_sm_121a_*.so did, a false positive).
+        [[ -z "$(printf '%s\n' "${ptx}" | grep -E '^PTX file +[0-9]+:' || true)" ]] || { echo "  FAIL: ${so#"${prefix}"/} embeds PTX"; rc=1; }
+    done < <({ find "$@" -name '*.so' 2>/dev/null || true; } | sort)
+    [[ ${n} -gt 0 ]] || { echo "  FAIL: no shared objects in the installed jit-cache"; rc=1; }
+    echo "  checked ${n} jit-cache shared objects (${host_only} host-only; the rest single-arch ${arch}, no PTX)"
+    if [[ -n "${any}" ]] && gpu_tuned_verify_toolkit_libs "${any}"; then echo "  ok:   toolkit libraries resolve under ${CUDA_HOME:-}"
+    else echo "  FAIL: toolkit libraries do not resolve under ${CUDA_HOME:-}"; rc=1; fi
+    return "${rc}"
+}
+
 # gpu_tuned_so_mark_for <elf> <variant> <toolkit> -- prints the mark a shared object must carry (docs/ARCHITECTURE.md
 # F1): "-<variant>-<toolkit>" if it has device code OR if it NEEDs a library already named "-<variant>-<toolkit>"
 # (the variant is transitive: a wrapper bound to one variant's library is bound to that variant, decided
