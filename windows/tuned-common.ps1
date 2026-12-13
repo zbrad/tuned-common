@@ -121,7 +121,8 @@ function Get-TunedNvccCompact {
 
 # --- label allocation (date from HEAD, sequence from the tags) --------------------------------
 
-# gpu_tuned_head_date -- UTC committer date of HEAD as YYYYMMDD. Reads the epoch (%ct) and
+# Get-TunedHeadDate -- UTC committer date of HEAD as YYYYMMDD (bash's gpu_tuned_head_date was removed
+# 2026-12-12; Python's GitRepo.head_date is the reference). Reads the epoch (%ct) and
 # converts it here, so neither the commit's own timezone nor TZ in the environment can move it.
 function Get-TunedHeadDate {
     param([string]$Dir = '.')

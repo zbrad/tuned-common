@@ -117,7 +117,7 @@ try {
     Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE
     $wslRepo = ConvertTo-WslPath $repo; $wslBare = ConvertTo-WslPath $bare
     Remove-Item Env:GPU_TUNED_LABEL_SEQ -ErrorAction SilentlyContinue
-    Compare-Case 'head_date' 'gpu_tuned_head_date' @($wslRepo) { Get-TunedHeadDate $repo }
+    # head_date has no bash function since 2026-12-12; the allocate cases below cover the date.
     # bash reaches the bare origin by its WSL path, PowerShell by its Windows path: same repo, so give each its own remote name
     git -C $repo remote add wslorigin $wslBare
     foreach ($step in @(

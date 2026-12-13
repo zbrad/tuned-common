@@ -65,7 +65,8 @@ e.g.  2.15.0+gb10.cu134.20261010.0      first build of that day
 
 `gpu_tuned_allocate_date_label [dir] [remote]` prints the label for a build of `HEAD`:
 
-- **Date:** `gpu_tuned_head_date`, the committer date of `HEAD` in **UTC** (`TZ=UTC` with git's
+- **Date:** the committer date of `HEAD` in **UTC** (the separate `gpu_tuned_head_date` was removed
+  2026-12-12; the allocator reads it itself) (`TZ=UTC` with git's
   `--date=format-local`). Not the wall clock, and not `--date=format:`, which uses the commit's own
   recorded timezone and is a day early for a commit made at 23:30 at UTC-7 (verified in the tests).
 - **Sequence:** the **lowest unused** integer for that date, among the date labels on tags in

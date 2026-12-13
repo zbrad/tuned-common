@@ -3,7 +3,7 @@
 Port of tuned-common.sh: gpu_tuned_date_label, gpu_tuned_next_seq, gpu_tuned_native_tag,
 gpu_tuned_taken_date_labels (as taken_labels) and gpu_tuned_allocate_date_label. The
 values are typed: a label is a DateLabel, a variant and toolkit a BuildTarget;
-gpu_tuned_head_date and the tag listing are GitRepo's.
+HEAD's UTC date and the tag listing are GitRepo's.
 The bash comments there are the specification; tests/test_py_parity.py compares the two.
 """
 
