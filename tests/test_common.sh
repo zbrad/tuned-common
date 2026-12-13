@@ -69,6 +69,33 @@ check "embed_build_info: a multi-line deps value collapses to one line" 0 "-" \
 check "embed_build_info: re-stamping replaces the previous deps, not appends" 0 "-" \
   "deps second, built " \
   "${pre}; ${stamp}; GPU_TUNED_BUILD_INFO_DEPS=first gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0 HW; GPU_TUNED_BUILD_INFO_DEPS=second gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0 HW; S=\"\$(${read_stamp})\"; echo \"\$S\"; ! grep -q first <<< \"\$S\""
+# verify_build_info: the read-back of a stamp (recorded against the bash version first, 2026-12-12).
+check "verify_build_info: a stamp naming the version passes and prints it" 0 "-" "^OK: .*'s \\.pkg_build_info section: pkg-gb10 build: pkg v1\\.0 \\(HW\\)" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0 HW; gpu_tuned_verify_build_info \"\$T\" pkg 1.0"
+check "verify_build_info: the OK line is the only stdout" 0 "-" "^1$" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0 HW; gpu_tuned_verify_build_info \"\$T\" pkg 1.0 | wc -l | tr -d ' '"
+check "verify_build_info: the version is a substring match" 0 "-" "^OK: " \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0.7 HW; gpu_tuned_verify_build_info \"\$T\" pkg 0.7"
+check "verify_build_info: other characters in the package name become _" 0 "-" "\\.my_pkg_x_build_info section: my-pkg\\.x-gb10 build" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info \"\$T\" gb10 my-pkg.x 1.0 HW; gpu_tuned_verify_build_info \"\$T\" my-pkg.x 1.0"
+check "verify_build_info: a section override without a dot reads the JSON stamp" 0 "-" "^OK: .*'s \\.tuned_build_info section: \\{\"schema\":\"tuned-build-info/1\",\"release\":\"v9\\.9\",.*\\}$" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info_json \"\$T\" release=v9.9; gpu_tuned_verify_build_info \"\$T\" torch v9.9 tuned_build_info"
+check "verify_build_info: a section override with a dot is used as is" 0 "-" "\\.tuned_build_info section" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info_json \"\$T\" release=v9.9; gpu_tuned_verify_build_info \"\$T\" torch v9.9 .tuned_build_info"
+# binutils 2.42's objcopy --dump-section exits 0 for a section that does not exist (a warning only), so on a real ELF
+# the bash version reports a missing section as empty, never as "has no section" (checked 2026-12-12).
+check "verify_build_info: no such section in a real ELF is refused (bash: as empty)" 1 "'s \\.pkg_build_info section is empty\\.$" "-" \
+  "${pre}; ${stamp}; gpu_tuned_verify_build_info \"\$T\" pkg 1.0"
+check "verify_build_info: a missing file reads as no section" 1 "/nonexistent has no \\.pkg_build_info section" "-" \
+  "${pre}; gpu_tuned_verify_build_info /nonexistent pkg 1.0"
+check "verify_build_info: a file that is not ELF reads as no section" 1 "has no \\.pkg_build_info section" "-" \
+  "${pre}; T=\"\$(mktemp)\"; echo text > \"\$T\"; gpu_tuned_verify_build_info \"\$T\" pkg 1.0; rc=\$?; rm -f \"\$T\"; exit \$rc"
+check "verify_build_info: an empty section is refused" 1 "'s \\.pkg_build_info section is empty\\.$" "-" \
+  "${pre}; ${stamp}; E=\"\$(mktemp)\"; objcopy --add-section .pkg_build_info=\"\$E\" \"\$T\"; rm -f \"\$E\"; gpu_tuned_verify_build_info \"\$T\" pkg 1.0"
+check "verify_build_info: a section of newlines only is empty" 1 "section is empty" "-" \
+  "${pre}; ${stamp}; E=\"\$(mktemp)\"; printf '\\n\\n' > \"\$E\"; objcopy --add-section .pkg_build_info=\"\$E\" \"\$T\"; rm -f \"\$E\"; gpu_tuned_verify_build_info \"\$T\" pkg 1.0"
+check "verify_build_info: another version is a stale binary, quoting the stamp" 1 "section \\('pkg-gb10 build: pkg v1\\.0 .*'\\) does not mention expected version '2\\.0' -- wrong/stale binary shipped\\.$" "-" \
+  "${pre}; ${stamp}; gpu_tuned_embed_build_info \"\$T\" gb10 pkg 1.0 HW; gpu_tuned_verify_build_info \"\$T\" pkg 2.0"
 
 # --- build-info stamp: fork + upstream commits ---
 # Fixture: bare "upstream" with c1 (tag v1.0), c2, c3; a fork on top of c3 with
