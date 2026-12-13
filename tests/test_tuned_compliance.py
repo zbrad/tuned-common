@@ -427,6 +427,20 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
         None,
     ),
     (
+        "H1 a Python package.py with Sha256Sidecar passes",
+        "H1",
+        "PASS",
+        lambda d: (
+            F.put(d, "tuned/package.sh", 'exec python3 tuned/package.py "$@"\n'),
+            F.put(
+                d,
+                "tuned/package.py",
+                'INFO = "package-info.txt"\nSha256Sidecar.write(path)\n',
+            ),
+        ),
+        None,
+    ),
+    (
         "H1 no sha256 sidecar fails",
         "H1",
         "FAIL",
@@ -702,6 +716,30 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
         "native,wheel",
     ),
     ("H9 native+wheel without the audit fails", "H9", "FAIL", None, "native,wheel"),
+    (
+        "H9 a package.py that runs DependencyAudit passes (kinds native,wheel)",
+        "H9",
+        "PASS",
+        lambda d: F.put(d, "tuned/package.py", "DependencyAudit(v, a).run(w)\n"),
+        "native,wheel",
+    ),
+    (
+        "H7 a package.py stamping with LibStamp passes",
+        "H7",
+        "PASS",
+        lambda d: (
+            F.sub(d, "tuned/build.sh", "gpu_tuned_embed_build_info_json", "true"),
+            F.put(d, "tuned/package.py", "LibStamp(ref, root).stamp(elf, f)\n"),
+        ),
+        None,
+    ),
+    (
+        "B3 a package.py that creates a release fails",
+        "B3",
+        "FAIL",
+        lambda d: F.put(d, "tuned/package.py", 'run(["gh", "release", "create"])\n'),
+        None,
+    ),
     ("C8 passes when build.sh installs no Python packages", "C8", "PASS", None, None),
     (
         "C8 pip install without the setuptools call fails",

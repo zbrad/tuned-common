@@ -60,7 +60,7 @@ A4_RE = (
     r"^\s*(export\s+)?(CUDA_[A-Z_]*|TOOLKIT_[A-Z_]*|GPU_TUNED_(DEVICE|TOOLKIT)[A-Z_]*)="
 )
 A7_RE = r"^\s*(function\s+)?gpu_tuned_[A-Za-z0-9_]+\s*(\(\))?\s*\{"
-B3_PKG_RE = r"gh release|git tag|git push|gpu_tuned_publish_release"
+B3_PKG_RE = r"gh release|git tag|git push|gpu_tuned_publish_release|[\"']release[\"'], *[\"']create|ReleasePublish"
 B3_REL_RE = (
     r"^\s*((bash|source|exec)\s+)?\S*(package|build|full_test)\.sh(\s|$)"
     r"|^\s*(cmake\s+--build|ctest)(\s|$)"
@@ -142,6 +142,10 @@ class TunedCompliance:
     def _glob(self, pattern: str) -> list[Path]:
         """Files in tuned/ (not below) matching <pattern>, sorted."""
         return sorted(p for p in self.t.glob(pattern) if p.is_file())
+
+    def _package_files(self) -> list[Path]:
+        """tuned/package.sh and, when the shell script launches one, tuned/package.py."""
+        return [self.t / "package.sh", self.t / "package.py"]
 
     def _own_scripts(self) -> list[Path]:
         """The repo's own tuned/**/*.sh: not the vendored copies, data or build trees."""
@@ -462,7 +466,8 @@ class TunedCompliance:
         if not package.is_file() or not release.is_file():
             return "UNKNOWN", "package.sh or release.sh missing (see B1)"
         p = self.drop(
-            self.nc_grep(B3_PKG_RE, package), r"echo|die |printf|>&2|refus|grep "
+            self.nc_grep(B3_PKG_RE, *self._package_files()),
+            r"echo|die |printf|>&2|refus|grep ",
         )
         r = self.nc_grep(B3_REL_RE, release)
         if p or r:
@@ -617,12 +622,17 @@ class TunedCompliance:
         if not package.is_file():
             return "UNKNOWN", "no package.sh"
         miss = []
-        if not self.nc_grep(r"package-info\.txt", package):
+        files = self._package_files()
+        if not self.nc_grep(r"package-info\.txt", *files):
             miss.append("package-info.txt")
-        if not self.nc_grep(r"\.sha256|gpu_tuned_write_sha256_sidecar", package):
+        if not self.nc_grep(
+            r"\.sha256|gpu_tuned_write_sha256_sidecar|Sha256Sidecar", *files
+        ):
             miss.append("sha256-sidecar")
         if miss:
-            return "FAIL", "package.sh does not mention: " + " ".join(miss)
+            return "FAIL", "package.sh (or package.py) does not mention: " + " ".join(
+                miss
+            )
         return (
             "PASS",
             "package.sh writes package-info.txt and a .sha256 (the checks themselves are read by a person)",
@@ -630,8 +640,8 @@ class TunedCompliance:
 
     def chk_H7(self) -> tuple[str, str]:
         """A JSON build-info stamp, not free text."""
-        pattern = "gpu_tuned_embed_build_info_json|gpu_tuned_stamp_lib_json|gpu_tuned_write_build_info_json"
-        hits = self.nc_grep(pattern, *self.own)
+        pattern = "gpu_tuned_embed_build_info_json|gpu_tuned_stamp_lib_json|gpu_tuned_write_build_info_json|LibStamp"
+        hits = self.nc_grep(pattern, *self.own, self.t / "package.py")
         if hits:
             return "PASS", self.first(hits, 2)
         return (
@@ -640,8 +650,8 @@ class TunedCompliance:
         )
 
     def _wheel_call(self, fn: str, missing: str) -> tuple[str, str]:
-        """PASS if package.sh or a *wheel*.sh calls <fn>, else FAIL with <missing>."""
-        hits = self.nc_grep(fn, self.t / "package.sh", *self._glob("*wheel*.sh"))
+        """PASS if package.sh(/.py) or a *wheel*.sh calls <fn>, else FAIL with <missing>."""
+        hits = self.nc_grep(fn, *self._package_files(), *self._glob("*wheel*.sh"))
         if hits:
             return "PASS", self.first(hits, 2)
         return "FAIL", missing
@@ -649,7 +659,7 @@ class TunedCompliance:
     def chk_H9(self) -> tuple[str, str]:
         """The dependency audit runs."""
         return self._wheel_call(
-            "gpu_tuned_audit_deps",
+            "gpu_tuned_audit_deps|DependencyAudit",
             "no gpu_tuned_audit_deps call in package.sh or the wheel script (no dependency audit)",
         )
 

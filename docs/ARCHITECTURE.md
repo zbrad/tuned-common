@@ -310,6 +310,10 @@ are what was already in view.
   `/props`), and that `--version` build is still the fork's commit count (E6: information only).
 - **H7 elsewhere (NYI):** raft, cuvs and faiss still stamp the free-text form (raft's `package.sh` reads `@ <sha>` from it) and do not ship
   `BUILD_INFO.json`; the wheel repos stamp their own forms. Migrate one at a time with the reader changed first.
+- **Python packaging step (2026-12-13):** a repo whose `tuned/package.sh` launches `tuned/package.py` is checked on both
+  files: `tools/tuned_compliance.py` reads `package.py` for B3, H1, H7 and H9, and accepts the tuned_common classes the
+  shell functions run on (`Sha256Sidecar`, `LibStamp`, `DependencyAudit`). H10 stays on `package.sh`, which keeps the
+  setuptools check before it starts Python. flashinfer is the first.
 - **C2:** faiss and llama.cpp use their own trees (open). **F4:** decided 2026-10-16 (generic `-tuned` for wheels too), not yet implemented in torch or the raft wheels.
 - **H6 is weaker where the build records no commit:** cuvs and faiss use the test log's commit, which proves what was tested, not what
   was built.
