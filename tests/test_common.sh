@@ -870,6 +870,42 @@ check "verify_no_pip_cmake_deps: no user site-packages to ignore passes any cach
 check "verify_no_pip_cmake_deps: a prefix only matches whole path components" 0 "-" "-" \
   "printf 'x_DIR:PATH=%s/home/.local/lib/python3.14/site-packagesX/y\n' '${ip}' > '${ip}/near.cache'; HOME='${ip}/home' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_verify_no_pip_cmake_deps '${ip}/near.cache'\""
 check "warn_pip_cmake_packages: nothing installed prints nothing" 0 "-" "^\\[\\]$" "echo \"[\$(HOME='${ip}/empty' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\" 2>&1)]\""
+# warn_pip_cmake_packages: the behaviour the Python port must keep (recorded against the bash version first,
+# 2026-12-13). Packages kv, rmm, zz ship CMake config. The first *.dist-info (glob order) whose RECORD lists
+# <pkg>/ decides: aaa lists rmm/ first, is no clash, so rmm is not named although librmm also lists it.
+ws="${ip}/w/.local/lib/python3.14/site-packages"
+mkdir -p "${ws}/kv/lib/cmake" "${ws}/rmm/share/cmake" "${ws}/zz/lib/cmake" "${ws}/aaa-1.dist-info" \
+    "${ws}/libkvikio_cu13-26.12.dist-info" "${ws}/librmm-2.dist-info" "${ip}/wv/lib/python3.14/site-packages/vv/lib/cmake" \
+    "${ip}/wv/lib/python3.14/site-packages/libcuvs_cu13-1.dist-info"
+printf 'rmm/a.py,,\n' > "${ws}/aaa-1.dist-info/RECORD"
+printf 'kv/x,,\n' > "${ws}/libkvikio_cu13-26.12.dist-info/RECORD"
+printf 'rmm/y,,\nzz/z,,\n' > "${ws}/librmm-2.dist-info/RECORD"
+printf 'vv/q,,\n' > "${ip}/wv/lib/python3.14/site-packages/libcuvs_cu13-1.dist-info/RECORD"
+check "warn_pip_cmake_packages: the whole warning, in prefix order, first listing dist-info deciding" 0 "-" "-" \
+  "HOME='${ip}/w' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\" 2> '${ip}/w.err'; rc=\$?; diff '${ip}/w.err' - <<'EOF' >&2 || exit 9
+
+################################################################################
+WARNING: stock pip wheels that ship CMake packages are installed in your user site-packages:
+    libkvikio_cu13
+    librmm
+This build IGNORES them (CMAKE_IGNORE_PREFIX_PATH), so it is not affected. But they carry the
+stock librmm/nvtx3/... names this fleet replaces, and could be loaded in place of ours at run time.
+nvtx3: librmm bundles its own nvtx3. That is NOT the tuned copy: the fleet fetches nvtx3 at the pinned
+rapids-cmake, tests against it and ships it. The wheel's copy is unpinned and untested here (an equal version number
+does not show the contents match), so a build that used it would not be the build that was tested.
+Remove them with:
+    python3 -m pip uninstall -y libkvikio_cu13 librmm
+(anything that depends on them, e.g. rmm-cu13 or pylibraft, must go too; pip lists dependents)
+################################################################################
+
+EOF
+exit \$rc"
+check "warn_pip_cmake_packages: nothing on stdout" 0 "-" "^\\[\\]\$" \
+  "echo \"[\$(HOME='${ip}/w' VIRTUAL_ENV='' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\" 2>/dev/null)]\""
+check "warn_pip_cmake_packages: the venv's clashing wheels are named, without the nvtx3 note" 0 "^    libcuvs_cu13\$" "-" \
+  "HOME='${ip}/empty' VIRTUAL_ENV='${ip}/wv' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\" 2>&1 >/dev/null | tee /dev/stderr | grep -q '^nvtx3: librmm' && exit 9; exit 0"
+check "warn_pip_cmake_packages: GPU_TUNED_CONFLICT_WHEEL_RE chooses which wheels are named" 0 "uninstall -y aaa\$" "-" \
+  "HOME='${ip}/w' VIRTUAL_ENV='' GPU_TUNED_CONFLICT_WHEEL_RE='^aaa' bash -c \"source '${LIB}'; gpu_tuned_warn_pip_cmake_packages\""
 rm -rf "${ip}"
 
 # --- slice 7: verify_resolves_in, verify_pin_honored, assert_cmake_cache_consistent (recorded against bash first,
