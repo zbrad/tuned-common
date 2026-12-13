@@ -1256,6 +1256,16 @@ check "sidecar: verify passes on a match" 0 "-" "-" "${pre}; gpu_tuned_verify_sh
 check "sidecar: verify detects a changed tarball" 1 "does not match pkg\.tar\.gz" "-" "cp -r '${sc}' '${sc}2'; echo tamper >> '${sc}2/pkg.tar.gz'; ${pre}; gpu_tuned_verify_sha256_sidecar '${sc}2/pkg.tar.gz'"
 check "sidecar: verify names a missing sidecar" 1 "pkg\.tar\.gz\.sha256 not found" "-" "rm -f '${sc}2/pkg.tar.gz.sha256'; ${pre}; gpu_tuned_verify_sha256_sidecar '${sc}2/pkg.tar.gz'"
 check "sidecar: write refuses a missing file" 1 "no such file" "-" "${pre}; gpu_tuned_write_sha256_sidecar '${sc}/nothing'"
+check "sidecar: a bare file name in the working directory" 0 "-" "^Checksum: bare\\.whl\\.sha256$" "cd '${sc}' && echo x > bare.whl && ${pre} && gpu_tuned_write_sha256_sidecar bare.whl && gpu_tuned_verify_sha256_sidecar bare.whl"
+check "sidecar: verify checks what the sidecar names, from the file's directory" 1 "pkg2\\.tar\\.gz\\.sha256 does not match pkg2\\.tar\\.gz\\." "-" \
+  "echo other > '${sc}/pkg2.tar.gz'; sed 's/pkg.tar.gz/missing.bin/' '${sc}/pkg.tar.gz.sha256' > '${sc}/pkg2.tar.gz.sha256'; ${pre}; gpu_tuned_verify_sha256_sidecar '${sc}/pkg2.tar.gz'"
+check "sidecar: verify refuses a missing file" 1 "^ERROR: gpu_tuned_verify_sha256_sidecar: no such file: <none>$" "-" "${pre}; gpu_tuned_verify_sha256_sidecar ''"
+check "wheel_version: the segment after <prefix>-, local part kept" 0 "-" "^2\\.7\\.2\\.post1\\+cu133$" "${pre}; gpu_tuned_wheel_version /x/flash_attn-2.7.2.post1+cu133-cp312-cp312-linux_aarch64.whl flash_attn"
+check "wheel_version: the provider wheel, by its own prefix" 0 "-" "^0\\.7\\.6\\.post1\\+gb10\\.cu134\\.20261210\\.0$" "${pre}; gpu_tuned_wheel_version flashinfer_jit_cache_sm121a-0.7.6.post1+gb10.cu134.20261210.0-cp39-abi3-linux_aarch64.whl flashinfer_jit_cache_sm121a"
+check "wheel_version: a shorter prefix does not match a longer name" 1 "^ERROR: gpu_tuned_wheel_version: could not extract a version from 'flashinfer_jit_cache_sm121a-1-py3-none-any\\.whl' \\(expected it to start with 'flashinfer_jit_cache-'\\)\\.$" "-" \
+  "${pre}; gpu_tuned_wheel_version flashinfer_jit_cache_sm121a-1-py3-none-any.whl flashinfer_jit_cache"
+check "wheel_version: a name with no dash after the version is refused" 1 "could not extract a version from 'pkg-1\\.0\\.whl'" "-" "${pre}; gpu_tuned_wheel_version pkg-1.0.whl pkg"
+check "wheel_version: the prefix is a regular expression (unescaped)" 0 "-" "^1\\.0$" "${pre}; gpu_tuned_wheel_version flashXinfer-1.0-py3-none-any.whl flash.infer"
 rm -rf "${sc}" "${sc}2"
 if [ ! -d /usr/local/cuda-13.3 ]; then
     skip "select_toolkit: loads and verifies a named toolkit" "needs /usr/local/cuda-13.3; NOT verified on this machine"
