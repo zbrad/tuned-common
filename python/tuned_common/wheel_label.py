@@ -5,10 +5,14 @@ messages: <public>+[<scm>.]<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] with a real cal
 date (docs/VERSIONING.md). It reads the file NAME only, so it runs before anything is
 uploaded. The retired <variant>.cu<cuda>.tuning.<N> counter is refused like any other
 label (its allow flag was removed 2026-12-12).
+
+Since 2026-12-13 also gpu_tuned_wheel_version (version): the version segment of a wheel
+file name, for tuned/package.py and the bridge.
 """
 
 from logging import getLogger
-from re import DOTALL, fullmatch
+from re import DOTALL, fullmatch, match
+from typing import Optional
 
 from tuned_common.date_label import DateLabel
 
@@ -49,6 +53,22 @@ class WheelLabel:
             f"ERROR: {_FN}: {name} local version '{local}' is not "
             "<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (docs/VERSIONING.md)."
         )
+
+    @staticmethod
+    def version(path: str, prefix: str) -> tuple[Optional[str], str]:
+        """(version, "") or (None, the ERROR line): the segment after "<prefix>-".
+
+        <prefix> is a regular expression, inlined unescaped as bash's sed did; the
+        fleet's package names (letters, digits, underscores) read the same either way.
+        """
+        name = WheelLabel._basename(path)
+        found = match(rf"{prefix}-([^-]+)-", name)
+        if found is None:
+            return None, (
+                f"ERROR: gpu_tuned_wheel_version: could not extract a version from "
+                f"'{name}' (expected it to start with '{prefix}-')."
+            )
+        return found.group(1), ""
 
     @staticmethod
     def _basename(path: str) -> str:

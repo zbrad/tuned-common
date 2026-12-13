@@ -76,6 +76,9 @@ Commands (the bash function each serves):
     release-ready <prerelease> <marker> <repo> <tag> <title> <notes> [<asset>...]
                                              gpu_tuned_release_ready
     check-wheel-label <path>                 gpu_tuned_check_wheel_label
+    wheel-version <path> <prefix>            gpu_tuned_wheel_version
+    write-sha256-sidecar <file>              gpu_tuned_write_sha256_sidecar
+    verify-sha256-sidecar <file>             gpu_tuned_verify_sha256_sidecar
     assert-versioned-runpath [<so>...]       gpu_tuned_assert_versioned_runpath
     verify-toolkit-libs <cuda-home> <toolkit-lib-dir> [<elf>...]
                                              gpu_tuned_verify_toolkit_libs
@@ -111,7 +114,7 @@ from json import loads
 from locale import LC_COLLATE, setlocale
 from locale import Error as LocaleError
 from logging import getLogger
-from os.path import isdir, isfile
+from os.path import basename, isdir, isfile
 from pathlib import Path
 from platform import system
 from shlex import quote
@@ -140,6 +143,7 @@ from tuned_common.release_repo import ReleaseRepo
 from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
+from tuned_common.sha256_sidecar import Sha256Sidecar
 from tuned_common.toolkit_spec import ToolkitSpec
 from tuned_common.wheel_label import WheelLabel
 from tuned_common.venv_check import ERR, OUT, Lines, VenvCheck
@@ -332,6 +336,19 @@ class ShellCommands:
                 1,
                 1,
                 self.check_wheel_label,
+            ),
+            "wheel-version": ("gpu_tuned_wheel_version", 2, 2, self.wheel_version),
+            "write-sha256-sidecar": (
+                "gpu_tuned_write_sha256_sidecar",
+                1,
+                1,
+                self.write_sha256_sidecar,
+            ),
+            "verify-sha256-sidecar": (
+                "gpu_tuned_verify_sha256_sidecar",
+                1,
+                1,
+                self.verify_sha256_sidecar,
             ),
             "publish-release": (
                 "gpu_tuned_publish_release",
@@ -897,6 +914,29 @@ class ShellCommands:
         if message:
             self._say([(ERR, message)])
         if not ok:
+            raise _Refused("")
+
+    def wheel_version(self, args: list[str]) -> None:
+        """Print the version segment of a wheel file name."""
+        version, message = WheelLabel.version(args[0], args[1])
+        if version is None:
+            self._say([(ERR, message)])
+            raise _Refused("")
+        self._print(version)
+
+    def write_sha256_sidecar(self, args: list[str]) -> None:
+        """Write and check <file>.sha256; print its base name."""
+        message = Sha256Sidecar.write(args[0])
+        if message is not None:
+            self._say([(ERR, message)])
+            raise _Refused("")
+        self._print(f"Checksum: {basename(args[0])}.sha256")
+
+    def verify_sha256_sidecar(self, args: list[str]) -> None:
+        """<file>.sha256 exists and matches; quiet on success."""
+        message = Sha256Sidecar.verify(args[0])
+        if message is not None:
+            self._say([(ERR, message)])
             raise _Refused("")
 
     def publish_release(self, args: list[str]) -> None:

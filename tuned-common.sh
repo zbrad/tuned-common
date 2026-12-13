@@ -553,15 +553,9 @@ gpu_tuned_claim_toolkit_tree() {
 # Consolidates a regex independently duplicated 3 times across
 # flash-attention's, flash-attention-vllm's, and vllm's own wheel.sh/
 # release.sh.
+# Python since 2026-12-13: tuned_common.shell_commands (wheel-version, on WheelLabel.version); the text above is its specification.
 gpu_tuned_wheel_version() {
-    local wheel_path="$1" pkg_prefix="$2" wheel_basename version
-    wheel_basename="$(basename "${wheel_path}")"
-    version="$(printf '%s' "${wheel_basename}" | sed -E "s/^${pkg_prefix}-([^-]+)-.*/\\1/")"
-    if [[ "${version}" == "${wheel_basename}" ]]; then
-        echo "ERROR: gpu_tuned_wheel_version: could not extract a version from '${wheel_basename}' (expected it to start with '${pkg_prefix}-')." >&2
-        return 1
-    fi
-    echo "${version}"
+    _gpu_tuned_py wheel-version "${1:-}" "${2:-}"
 }
 
 # gpu_tuned_require_clean_tree — refuses (returns 1) unless the git checkout in
@@ -1861,24 +1855,16 @@ gpu_tuned_verify_cccl_toolkit_match() {
 # gpu_tuned_write_sha256_sidecar <tarball> -- write <tarball>.sha256 in sha256sum format (digest, two spaces, the
 # file's base name, so `sha256sum -c` works from the tarball's directory) and check it straight away. H1/I3: the
 # release attaches it. Prints the sidecar's base name. rc 1 on any failure.
+# Python since 2026-12-13: tuned_common.shell_commands (write-sha256-sidecar, on Sha256Sidecar.write); the text above is its specification.
 gpu_tuned_write_sha256_sidecar() {
-    local t="${1:-}" side
-    [ -f "${t}" ] || { echo "ERROR: gpu_tuned_write_sha256_sidecar: no such file: ${t:-<none>}" >&2; return 1; }
-    side="${t}.sha256"
-    (cd "$(dirname "${t}")" && sha256sum "$(basename "${t}")" > "$(basename "${side}")") || return 1
-    gpu_tuned_verify_sha256_sidecar "${t}" || return 1
-    echo "Checksum: $(basename "${side}")"
+    _gpu_tuned_py write-sha256-sidecar "${1:-}"
 }
 
 # gpu_tuned_verify_sha256_sidecar <tarball> -- rc 0 if <tarball>.sha256 exists and matches the tarball; rc 1 with a
 # message naming the cause (missing sidecar, mismatch) otherwise. Quiet on success.
+# Python since 2026-12-13: tuned_common.shell_commands (verify-sha256-sidecar, on Sha256Sidecar.verify); the text above is its specification.
 gpu_tuned_verify_sha256_sidecar() {
-    local t="${1:-}" side
-    [ -f "${t}" ] || { echo "ERROR: gpu_tuned_verify_sha256_sidecar: no such file: ${t:-<none>}" >&2; return 1; }
-    side="${t}.sha256"
-    [ -f "${side}" ] || { echo "ERROR: ${side} not found -- package again (package.sh writes the sha256 sidecar)." >&2; return 1; }
-    (cd "$(dirname "${t}")" && sha256sum -c --quiet "$(basename "${side}")") >/dev/null 2>&1 \
-        || { echo "ERROR: ${side} does not match $(basename "${t}")." >&2; return 1; }
+    _gpu_tuned_py verify-sha256-sidecar "${1:-}"
 }
 
 # gpu_tuned_select_toolkit <data-dir> <variant> -- the toolkit-selection block every tuned env.sh had: the toolkit
