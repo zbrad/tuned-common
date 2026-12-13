@@ -1129,6 +1129,33 @@ check "transitive manifest: a wrapper of a device library takes the variant, a h
 check "transitive manifest: ... and the host-only dependency stays toolkit-only" 0 "-" "^libhost\.so -cu133$" "grep '^libhost' '${ax}/w.manifest'"
 check "transitive manifest: the order of the names does not matter" 0 "-" "^libwrap\.so -gb10-cu133$" \
   "${pre}; gpu_tuned_axes_manifest '${ax}/w' gb10 cu133 '${ax}/w2.manifest' libhost.so libwrap.so libdev.so && grep '^libwrap' '${ax}/w2.manifest'"
+# E2: axes_manifest's behaviour, recorded against the bash version before it moves to Python (2026-12-13). c/ is
+# an unrenamed copy of w/ plus libouter, which NEEDs libwrap (so takes the variant two steps from libdev).
+(
+    set -e; cd "${ax}"; mkdir -p c d
+    cp w/libdev.so w/libhost.so w/libwrap.so c/
+    printf 'extern int wrap_f(void);\nint outer_f(void){return wrap_f();}\n' > outer.c
+    gcc -shared -fPIC -Wl,-soname,libouter.so outer.c -o c/libouter.so -L c -l:libwrap.so -Wl,-rpath,'$ORIGIN' -Wl,--no-as-needed
+    cp w/libhost.so d/libhost.so; cp w/libdev.so d/libhost-gb10-cu133.so; cp w/libdev.so d/libdev-tuned.so
+) >"${ax}/e2.log" 2>&1 || cat "${ax}/e2.log"
+check "axes_manifest: a variant two NEEDED steps away is found, nothing on stdout, lines in argument order" 0 "-" "^\\[\\] libouter\\.so -gb10-cu133,libhost\\.so -cu133,libwrap\\.so -gb10-cu133,libdev\\.so -gb10-cu133,\$" \
+  "${pre}; echo \"[\$(gpu_tuned_axes_manifest '${ax}/c' gb10 cu133 '${ax}/c.manifest' libouter.so libhost.so libwrap.so libdev.so)] \$(tr '\\n' , < '${ax}/c.manifest')\""
+check "axes_manifest: the unrenamed file is classified first; the legacy -tuned form is found" 0 "-" "^libhost\\.so -cu133,libdev\\.so -gb10-cu133,\$" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/d.manifest' libhost.so libdev.so; tr '\\n' , < '${ax}/d.manifest'"
+check "axes_manifest: a repeated name gives a repeated line" 0 "-" "^libhost\\.so -cu133,libhost\\.so -cu133,\$" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/r.manifest' libhost.so libhost.so; tr '\\n' , < '${ax}/r.manifest'"
+check "axes_manifest: a library that cannot be classified fails with mark_for's message, writing nothing" 0 "cuobjdump not found" "^rc=1 none\$" \
+  "printf 'old\\n' > '${ax}/u.manifest'; ${pre}; rc=0; CUDA_HOME=/nonexistent PATH=/usr/bin:/bin gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/u.manifest' libhost.so || rc=\$?; echo \"rc=\${rc} \$(grep -c . '${ax}/u.manifest' >/dev/null && cat '${ax}/u.manifest' | sed 's/^old\$/none/')\""
+check "axes_manifest: a bad variant is mark_for's refusal" 1 "need <elf> <variant> <cuNNN>" "-" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10- cu133 '${ax}/v.manifest' libhost.so || exit 1"
+check "axes_manifest: no names is refused" 1 "need <stage-dir> <variant> <toolkit> <out-manifest> <name>\\.\\.\\." "-" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/n.manifest'"
+check "axes_manifest: a stage that is not a directory is refused" 1 "need <stage-dir>" "-" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/none' gb10 cu133 '${ax}/n.manifest' libhost.so"
+check "axes_manifest: an out-manifest that cannot be written fails" 1 "No such file or directory" "-" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/no/dir/m' libhost.so || exit 1"
+check "axes_manifest: a name that is not lib*.so[.N] and not in the stage is refused" 1 "'foo' is not in " "-" \
+  "${pre}; gpu_tuned_axes_manifest '${ax}/d' gb10 cu133 '${ax}/f.manifest' foo || exit 1"
 check "transitive: rename by that manifest passes the axes gate" 0 "-" "^libwrap-gb10-cu133\.so$" \
   "${pre}; gpu_tuned_rename_sonames '${ax}/w' '${ax}/w.manifest' >/dev/null && gpu_tuned_verify_so_axes '${ax}/w' gb10 cu133 - && ls '${ax}/w' | grep wrap"
 check "transitive: mark_for judges a renamed wrapper by its final NEEDED names" 0 "-" "^-gb10-cu133$" "${pre}; gpu_tuned_so_mark_for '${ax}/w/libwrap-gb10-cu133.so' gb10 cu133"
