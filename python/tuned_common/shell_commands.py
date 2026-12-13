@@ -38,7 +38,8 @@ Commands (the bash function each serves):
                                              gpu_tuned_build_info_json, as before)
     embed-build-info-json <upstream-ref> <elf> [<name[:type]=value>...]
                                              gpu_tuned_embed_build_info_json
-    stamp-lib-json <upstream-ref> <elf> [<name[:type]=value>...]
+    stamp-lib-json <upstream-ref> <elf> <package> <release> <variant> <hardware>
+        <cuda-arch> <cuda-tag> <cuda-ver> <nvcc> [<name[:type]=value>...]
                                              gpu_tuned_stamp_lib_json (the embed and
                                              the read-back of release, variant and
                                              cuda.tag; bash keeps the rest)
@@ -110,8 +111,6 @@ Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
 
 from collections.abc import Callable
-from datetime import datetime, timezone
-from json import loads
 from locale import LC_COLLATE, setlocale
 from locale import Error as LocaleError
 from logging import getLogger
@@ -135,6 +134,7 @@ from tuned_common.dependency_audit import DependencyAudit
 from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
 from tuned_common.jit_cache_gate import JitCacheGate
+from tuned_common.lib_stamp import LibStamp
 from tuned_common.gh_cli import GhCli
 from tuned_common.loader_check import LoaderCheck
 from tuned_common.native_tag import NativeTag
@@ -221,7 +221,7 @@ class ShellCommands:
             ),
             "stamp-lib-json": (
                 "gpu_tuned_stamp_lib_json",
-                2,
+                10,
                 _ANY,
                 self.stamp_lib_json,
             ),
@@ -610,18 +610,11 @@ class ShellCommands:
 
     def _full_json(self, upstream_ref: str, given: list[str]) -> str:
         """build_info_full's object; a bad field is gpu_tuned_build_info_json's error."""
-        names = {field.split("=", 1)[0].split(":", 1)[0] for field in given}
-        auto = [
-            line
-            for line in CheckoutProvenance(Path(".")).fields("", upstream_ref)
-            if line.split("=", 1)[0].split(":", 1)[0] not in names
-        ]
-        built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        try:
-            return BuildInfo.json_text([*given, *auto, f"built={built}"])
-        except ValueError as error:
-            self._stderr.write(f"ERROR: gpu_tuned_build_info_json: {error}.\n")
-            raise _Refused("") from None
+        text, problem = LibStamp(upstream_ref, Path(".")).full_json(given)
+        if text is None:
+            self._stderr.write(f"{problem}\n")
+            raise _Refused("")
+        return text
 
     def embed_build_info_json(self, args: list[str]) -> None:
         """Stamp <elf> with build_info_full's object; objcopy's error on failure."""
@@ -631,27 +624,19 @@ class ShellCommands:
         self._embed(Path(target), self._full_json(upstream_ref, given))
 
     def stamp_lib_json(self, args: list[str]) -> None:
-        """Embed the stamp, then read back release, variant and cuda.tag.
+        """Embed the library stamp (LibStamp.lib_fields, then <fields>), read it back.
 
-        The expected values are the given fields of those names, as bash passed the
-        same variables to both. The read-back errors name the functions bash called.
+        The read-back errors name the functions bash called.
         """
-        upstream_ref, elf, given = args[0], Path(args[1]), args[2:]
-        self._embed(elf, self._full_json(upstream_ref, given))
-        wanted = ("release=", "variant=", "cuda.tag=")
-        expected = [
-            next((field for field in given if field.startswith(name)), name)
-            for name in wanted
-        ]
-        try:
-            text = BuildInfo.read(elf)
-        except (OSError, ValueError) as error:
-            self._stderr.write(f"ERROR: gpu_tuned_read_build_info: {error}.\n")
-            raise _Refused("") from None
-        problems = BuildInfo.mismatches(text, expected)
-        for problem in problems:
-            self._stderr.write(f"ERROR: gpu_tuned_verify_build_info_json: {problem}.\n")
-        if problems:
+        upstream_ref, elf, package, release = args[:4]
+        names = ("GPU_TUNED_VARIANT", "GPU_TUNED_HW_LABEL", "GPU_TUNED_CUDA_ARCH")
+        env = dict(zip((*names, "CUDA_TAG", "CUDA_VER"), args[4:9]))
+        fields = LibStamp.lib_fields(elf, package, release, env, args[9])
+        self._stderr.flush()
+        stamper = LibStamp(upstream_ref, Path("."))
+        stamped, problems = stamper.stamp(Path(elf), [*fields, *args[10:]])
+        self._say([(ERR, problem) for problem in problems])
+        if not stamped:
             raise _Refused("")
 
     def _embed(self, target: Path, text: str) -> None:

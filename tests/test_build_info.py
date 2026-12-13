@@ -310,19 +310,25 @@ def test_embed_replaces_the_stamp_and_reads_back(tmp_path: Path) -> None:
     assert not BuildInfo.embed(text, "{}")
 
 
+# package, release, variant, hardware, cuda arch, cuda tag, cuda version, nvcc ("").
+_LIB_ARGS = ("p", "r1", "v", "hw", "121a", "c", "13.4", "")
+
+
 @mark.skipif(not _TOOLS, reason="needs gcc and objcopy")
 def test_command_stamp_lib_json_refuses_before_embedding(tmp_path: Path) -> None:
     """A bad field is the JSON writer's error, and the file is left unstamped."""
     lib = _shared_object(tmp_path / "libb.so")
-    rc, out, err = _run(
-        "stamp-lib-json", "", str(lib), "release=r1", "variant=v", "release=r2"
-    )
+    rc, out, err = _run("stamp-lib-json", "", str(lib), *_LIB_ARGS, "release=r2")
     assert (rc, out) == (1, "")
     assert err == (
         "ERROR: gpu_tuned_build_info_json: duplicate or conflicting field release.\n"
     )
     with raises(ValueError):
         BuildInfo.read(lib)
-    assert _run(
-        "stamp-lib-json", "", str(lib), "release=r1", "variant=v", "cuda.tag=c"
-    ) == (0, "", "")
+    assert _run("stamp-lib-json", "", str(lib), *_LIB_ARGS) == (0, "", "")
+    stamp = loads(BuildInfo.read(lib))
+    assert (stamp["component"], stamp["arch"], stamp["cuda"]["nvcc"]) == (
+        "libb.so",
+        "sm_121a",
+        "unknown",
+    )

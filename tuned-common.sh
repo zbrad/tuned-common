@@ -1900,10 +1900,9 @@ gpu_tuned_stamp_lib_json() {
     [ -f "${elf}" ] && [ -n "${package}" ] && [ -n "${release}" ] || { echo "ERROR: gpu_tuned_stamp_lib_json: need <elf> <package> <release-tag> [legacy-section] [name=value...]" >&2; return 1; }
     [ -z "${legacy}" ] || objcopy --remove-section "${legacy}" "${elf}" || return 1
     nvcc_full="$("${CUDA_HOME}/bin/nvcc" --version 2>/dev/null | sed -n 's/.*release [0-9.]*, V\([0-9.]*\).*/\1/p' | head -1)"
-    _gpu_tuned_py stamp-lib-json "${GPU_TUNED_UPSTREAM_REF:-}" "${elf}" \
-        "package=${package}" "component=$(basename "${elf}")" "release=${release}" "variant=${GPU_TUNED_VARIANT}" \
-        "hardware=${GPU_TUNED_HW_LABEL}" "arch=sm_${GPU_TUNED_CUDA_ARCH}" \
-        "cuda.tag=${CUDA_TAG}" "cuda.version=${CUDA_VER}" "cuda.nvcc=${nvcc_full:-unknown}" "$@"
+    # The field list is LibStamp.lib_fields (python/tuned_common/lib_stamp.py), shared with Python drivers.
+    _gpu_tuned_py stamp-lib-json "${GPU_TUNED_UPSTREAM_REF:-}" "${elf}" "${package}" "${release}" "${GPU_TUNED_VARIANT}" \
+        "${GPU_TUNED_HW_LABEL}" "${GPU_TUNED_CUDA_ARCH}" "${CUDA_TAG}" "${CUDA_VER}" "${nvcc_full}" "$@"
 }
 
 # gpu_tuned_audit_deps <wheel> <log-file> -- the dependency audit of a wheel (H9). Audits the Python packages that
