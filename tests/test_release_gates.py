@@ -92,13 +92,13 @@ def release(tmp_path: Path, monkeypatch: MonkeyPatch) -> _Release:
 
 def _failures(release: _Release, **changes: str) -> list[str]:
     """The FAIL lines of the gates for <release> with <changes>."""
-    lines = ReleaseGates.run(release.values(**changes), allow_counter=False)
+    lines = ReleaseGates.run(release.values(**changes))
     return [text for passed, text in lines if not passed]
 
 
 def test_gates_all_pass_for_a_good_release(release: _Release) -> None:
     """Every gate's ok line, in bash's order."""
-    lines = ReleaseGates.run(release.values(), allow_counter=False)
+    lines = ReleaseGates.run(release.values())
     assert all(passed for passed, _ in lines)
     assert [text for _, text in lines] == [
         "  ok:   tag carries a date label",

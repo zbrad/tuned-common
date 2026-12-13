@@ -558,10 +558,8 @@ class TunedCompliance:
 
     @staticmethod
     def release_tag_ok(tag: str) -> bool:
-        """gpu_tuned_check_release_tag: the tag carries a date label (or counters allowed)."""
-        if ReleaseLabel.date_label(tag) is not None:
-            return True
-        return os.environ.get("GPU_TUNED_ALLOW_COUNTER_LABEL") == "1"
+        """gpu_tuned_check_release_tag: the tag carries a date label."""
+        return ReleaseLabel.date_label(tag) is not None
 
     def chk_E2(self) -> tuple[str, str]:
         """The newest release is a date label."""

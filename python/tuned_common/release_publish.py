@@ -36,12 +36,11 @@ Say = Callable[[bool, str], None]
 class ReleasePublish:
     """Publishes a GitHub release of a checked build, and nothing unchecked."""
 
-    def __init__(self, gh: GhCli, say: Say, cwd: str, allow_counter: bool) -> None:
-        """<cwd> is $PWD; <allow_counter>: GPU_TUNED_ALLOW_COUNTER_LABEL."""
+    def __init__(self, gh: GhCli, say: Say, cwd: str) -> None:
+        """<cwd> is $PWD."""
         self.gh = gh
         self.say = say
         self.cwd = cwd
-        self.allow_counter = allow_counter
 
     def publish_release(
         self,
@@ -65,7 +64,7 @@ class ReleasePublish:
             self._say_all(lines)
             if not passed:
                 return False
-        ok, message = NativeTag.release_tag_problem(tag, self.allow_counter)
+        ok, message = NativeTag.release_tag_problem(tag)
         if message:
             self.say(False, message)
         if not ok:
@@ -73,7 +72,7 @@ class ReleasePublish:
         for spec in assets:
             path = spec.split("#", 1)[0]
             if path.endswith(".whl"):
-                ok, message = WheelLabel.problem(path, self.allow_counter)
+                ok, message = WheelLabel.problem(path)
                 if message:
                     self.say(False, message)
                 if not ok:

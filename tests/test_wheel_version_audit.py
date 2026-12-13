@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from packaging.version import Version
 from wheel_version_audit import (
-    CONFORMING,
+    COUNTER,
     DATED,
     LEGACY_V,
     NO_LOCAL,
@@ -38,9 +38,9 @@ def _audit(*rows: tuple[str, str, str]) -> WheelVersionAudit:
         ("gb10.cu134.20261010.01", PRE_MARKER),
         ("gb10.cu134.20260230", PRE_MARKER),
         ("gb10.cu134.02061010", PRE_MARKER),
-        ("gb10.cu134.tuning.149", CONFORMING),
-        ("g44a0a3c96.gb10.cu134.tuning.539", CONFORMING),
-        ("gb10.cu134.tuning.0", CONFORMING),
+        ("gb10.cu134.tuning.149", COUNTER),
+        ("g44a0a3c96.gb10.cu134.tuning.539", COUNTER),
+        ("gb10.cu134.tuning.0", COUNTER),
         ("gb10.cu134.tuning.v149", LEGACY_V),
         ("g44a0a3c96.gb10.cu134.tuning.v539", LEGACY_V),
         ("gb10.cu133", PRE_MARKER),
@@ -58,8 +58,8 @@ def test_classify_known_schemes(local: str, expected: str) -> None:
     assert WheelVersionAudit.classify(local) == expected
 
 
-def test_classify_rejects_zero_padded_counter_as_conforming() -> None:
-    assert WheelVersionAudit.classify("gb10.cu134.tuning.007") != CONFORMING
+def test_classify_zero_padded_counter_is_not_counter_class() -> None:
+    assert WheelVersionAudit.classify("gb10.cu134.tuning.007") != COUNTER
 
 
 def test_parse_wheel_returns_none_for_non_wheel_name() -> None:
@@ -119,16 +119,17 @@ def test_tsv_round_trip_preserves_records(tmp_path: Path) -> None:
     assert [r.filename for r in loaded.records] == [r.filename for r in audit.records]
 
 
-def test_main_files_mode_fails_for_non_conforming_wheel(tmp_path: Path) -> None:
+def test_main_files_mode_fails_for_legacy_v_wheel(tmp_path: Path) -> None:
     wheel = tmp_path / ("pkg-1.0+gb10.cu134.tuning.v3" + TAIL)
     wheel.write_text("")
     assert WheelVersionAudit.main(["--files", str(wheel)]) == 1
 
 
-def test_main_files_mode_passes_for_conforming_wheel(tmp_path: Path) -> None:
+def test_main_files_mode_fails_for_counter_wheel(tmp_path: Path) -> None:
+    """The retired tuning.N counter no longer passes the gate (2026-12-12)."""
     wheel = tmp_path / ("pkg-1.0+gb10.cu134.tuning.3" + TAIL)
     wheel.write_text("")
-    assert WheelVersionAudit.main(["--files", str(wheel)]) == 0
+    assert WheelVersionAudit.main(["--files", str(wheel)]) == 1
 
 
 def test_main_files_mode_passes_for_dated_wheel(tmp_path: Path) -> None:
@@ -168,7 +169,7 @@ def test_dated_labels_sort_above_every_older_scheme_and_in_build_order() -> None
 
 # What gpu_tuned_check_wheel_label (tuned-common.sh) accepts, without running bash:
 # read from its regex ^([a-z][a-z0-9]*\.)*[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{7})(\.(0|[1-9][0-9]*))?$
-# plus gpu_tuned_valid_date, with GPU_TUNED_ALLOW_COUNTER_LABEL unset (2026-12-09). If
+# plus gpu_tuned_valid_date (2026-12-09; the counter allow flag was removed 2026-12-12). If
 # that function changes, update this table from bash on a Linux node.
 SHELL_ACCEPTS = [
     ("gb10.cu134.20261011", True),

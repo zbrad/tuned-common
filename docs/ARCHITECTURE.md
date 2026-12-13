@@ -149,7 +149,7 @@ Notes:
 | E5 | Tag, tarball name, release title, notes file name and the artifact's own metadata show the same label. | All | compare | VERSIONING.md |
 | E6 | A commit count may be reported and checked, but identifies nothing: it is repo-relative (llama.cpp's `--version` "build N" is this fork's history count, not upstream's) and rises with every commit. It appears only as `fork.commit_count` in the build info. | All | grep `rev-list --count` outside a version check | user 2026-10-15; decisions/2026-09-10 superseded |
 | E7 | Releases published in an older form are not renamed (consumers pin URLs). Consumers accept both forms and rank any date-label tag above an older one. | All | consumer tag parsers | VERSIONING.md; practice 2026-10-15 (llama.cpp `install.sh`) |
-| E8 | Tooling refuses a wrong identity before `gh`: `gpu_tuned_publish_release` checks every release tag (`gpu_tuned_check_release_tag`: a native or wheel date label, else refused) and every `.whl` asset's label. `GPU_TUNED_ALLOW_COUNTER_LABEL=1` lets a not-yet-migrated repo publish an older form, loudly. | All | `tests/test_common.sh` (release_tag, publish_release cases) | tuned-common d17e0f9, 2026-10-15 |
+| E8 | Tooling refuses a wrong identity before `gh`: `gpu_tuned_publish_release` checks every release tag (`gpu_tuned_check_release_tag`: a native or wheel date label, else refused) and every `.whl` asset's label. There is no override: `GPU_TUNED_ALLOW_COUNTER_LABEL` was removed with the counter code on 2026-12-12. | All | `tests/test_common.sh` (release_tag, publish_release cases) | tuned-common d17e0f9, 2026-10-15 |
 
 ### F. Names that cannot collide with stock
 
@@ -300,7 +300,8 @@ are what was already in view.
 - **E1, raft wheels:** `tuned/wheel.sh` and `tuned/raft_wheel_librmm_shared.sh` publish wheels under tags that are not date labels
   (`v<ver>-aarch64-cuda133-gb10`, `librmm-v...`). With a tuned-common that has the E8 gate they are refused until migrated.
 - **E1, wheel repos:** the newest published wheels in the 2026-10-11 snapshot are in the counter form (`tuning.N`) (from
-  `docs/upstream-vs-tuned-versions.json`; not re-checked).
+  `docs/upstream-vs-tuned-versions.json`; not re-checked). On 2026-12-12 no consumer script built the counter form, and
+  its code was removed from tuned-common.
 - **E7 / consumers:** zbrad/ollama `scripts/precheck-tuned.sh` and `scripts/lib/llama-cpp-release.sh` match only
   `v<N>-<variant>-cu<N>` and will not see a date-label llama.cpp release. Recorded as a future todo.
 - **llama.cpp:** done 2026-10-15: release label compiled in at build time (five-line patch to `common/build-info.cpp.in`, `--version`

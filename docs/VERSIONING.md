@@ -81,12 +81,15 @@ e.g.  2.15.0+gb10.cu134.20261010.0      first build of that day
 - `gpu_tuned_label_seq <label>` returns the integer (0 for a bare date), so one value renders both
   the wheel label and the native tag (`v0.<date>.<seq>`), 0 written in both.
 
-### Previous rule (2026-09-18 to 2026-10-11), still accepted
+### Previous rule (2026-09-18 to 2026-10-11), retired
 
 `<public version>+<variant>.cu<cuda>.tuning.<N>`, `N` = `git rev-list --count
 main..HEAD`, built by `gpu_tuned_local_version`, parsed by `gpu_tuned_tuning_label`.
-Those functions and the audit's `conforming` class are kept until every consumer has
-migrated. Wheels already published in that form, and the older `tuning.vN` form
+**Removed 2026-12-12 (user decision):** no consumer used the counter any more, so
+`gpu_tuned_local_version`, `gpu_tuned_tuning_label`, `gpu_tuned_tuning_count`,
+`gpu_tuned_check_main_current`, `GPU_TUNED_ALLOW_STALE_MAIN` and the
+`GPU_TUNED_ALLOW_COUNTER_LABEL` publish override are gone; the audit's `conforming` class
+became `counter`, which describes published wheels and is never accepted. Wheels already published in that form, and the older `tuning.vN` form
 (pytorch's tags use `tuning-vN`), are **not renamed** because consumers pin exact URLs.
 Why it changed: the counter needed a hand-run `git fetch upstream main:main` before every
 build and was inflated by 21-485 when forgotten (found 2026-09-18), and the user wanted a
@@ -97,8 +100,9 @@ wheel as ours) that is meaningful at a glance. Ordering is verified in
 
 **Publish-time check (2026-10-11).** `gpu_tuned_publish_release` runs `gpu_tuned_check_wheel_label`
 on every `.whl` asset before `gh` is called, and refuses unless the file name carries the date
-form. The counter form is accepted only with `GPU_TUNED_ALLOW_COUNTER_LABEL=1`, with a warning,
-for a repo not yet migrated; no label, `+cu133`, and `tuning.vN` are always refused. The check
+form. No label, `+cu133`, `tuning.N` and `tuning.vN` are refused. (Until 2026-12-12,
+`GPU_TUNED_ALLOW_COUNTER_LABEL=1` let a repo not yet migrated publish the counter form, with a
+warning; it was removed with the counter code, and setting it now changes nothing.) The check
 is plain bash, because consumers vendor only `common.sh`, not `tools/`; a pytest case runs it
 beside the audit's `DATED` class so the two cannot drift. It reads the file name only.
 
@@ -245,24 +249,11 @@ dev      v<next>-dev.<build>+<YYYYMMDD>.<seq>.<variant>.cu<cuda>    v1.0.1-dev.1
   current label and **fails loudly** on a bad variant or CUDA tag, an impossible or
   zero-led date, or a non-canonical sequence. `gpu_tuned_valid_date <YYYYMMDD>` is its
   date check. `gpu_tuned_date_label <version>` extracts `<YYYYMMDD>[.<seq>]` (anchored,
-  never fails). New wheel scripts call these. Consumers still on the counter form keep
-  calling the three functions below until migrated: the shell helpers are not yet wired
-  into the consumers, whose `setup.py` files (vllm and others) build the counter label
-  themselves, and flashinfer's and vllm's `release.sh` read it back with
-  `gpu_tuned_tuning_label`.
-- `gpu_tuned_local_version <variant> <cuda> <count>` builds the previous-rule label and
-  **fails loudly** on a non-conforming input (wrong characters, zero-padded or
-  non-numeric count). All wheel scripts must call it.
-- `gpu_tuned_tuning_count [dir]` computes N (`git rev-list --count main..HEAD`) and
-  **fails loudly** when local `main` is stale, i.e. when upstream has been merged into
-  `HEAD` but `main` was not fast-forwarded, so N would include upstream's commits. The
-  error names the fix (`git fetch upstream main:main`). A plain `git fetch upstream`
-  without a merge is fine. Override (not recommended): `GPU_TUNED_ALLOW_STALE_MAIN=1`.
-  `gpu_tuned_check_main_current [dir]` is the check alone, for repos whose version is
-  computed elsewhere (vllm's `setup.py`). All wheel scripts must use these instead of
-  running `git rev-list` themselves.
-- `gpu_tuned_tuning_label <version>` extracts `tuning.<N>` and never fails.
-- Both are covered by `tests/test_common.sh` (run it before every change to this
+  never fails). Wheel scripts call these.
+- The counter form's builders and checks (`gpu_tuned_local_version`,
+  `gpu_tuned_tuning_count`, `gpu_tuned_check_main_current`, `gpu_tuned_tuning_label`)
+  were removed 2026-12-12; see "Previous rule" above.
+- These are covered by `tests/test_common.sh` (run it before every change to this
   library).
 - This library also installs a loud-failure `ERR` trap when sourced, so any
   abort under `set -euo pipefail` prints the failing command and call stack
@@ -287,6 +278,6 @@ upstream merges (for example flashinfer `v149` includes 118 upstream commits; th
 counts 33 once `main` is fast-forwarded). A numeric `tuning.<N>` still sorts above every
 legacy `tuning.vN` (verified for the latest release of each repo).
 
-New builds use `tuning.<N>`. A one-time audit of *every* published wheel and tag
+New builds then used `tuning.<N>` (the date form replaced it on 2026-10-11). A one-time audit of *every* published wheel and tag
 (including releases older than the tuning marker) against this rule is a
 tracked todo, not yet done.

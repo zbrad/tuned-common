@@ -2,8 +2,8 @@
 
 The rule and the reasoning behind it are in docs/VERSIONING.md: a tuned wheel's
 local version is ``<variant>.cu<cuda>.<YYYYMMDD>[.<seq>]`` (decided 2026-10-11).
-The earlier ``<variant>.cu<cuda>.tuning.<N>`` counter form is still accepted
-while consumers migrate. This tool classifies every wheel it is given, flags
+The earlier ``<variant>.cu<cuda>.tuning.<N>`` counter form is retired (2026-12-12):
+wheels published in it are classified ``counter`` and kept, never accepted. This tool classifies every wheel it is given, flags
 problems the rule exists to prevent, and can render the result as markdown.
 
 Sources of wheels (choose one):
@@ -12,7 +12,7 @@ Sources of wheels (choose one):
   * ``--files PATH...``: local wheel files, e.g. a fresh ``dist/*.whl``.
 
 Exit status is 1 when ``--strict`` is given and any finding was reported, or
-when ``--files`` was used and a wheel is neither ``dated`` nor ``conforming``
+when ``--files`` was used and a wheel is not ``dated``
 (so it can gate a release script).
 """
 
@@ -36,7 +36,7 @@ from tuned_common.gh_cli import GhCli
 logger = logging.getLogger(__name__)
 
 DATED = "dated"
-CONFORMING = "conforming"
+COUNTER = "counter"
 LEGACY_V = "legacy-v"
 PRE_MARKER = "pre-marker"
 PLATFORM_ONLY = "platform-only"
@@ -50,7 +50,7 @@ TUNED_PART = r"[a-z][a-z0-9]*\.cu[0-9]+\.tuning\."
 DATED_RE = re.compile(
     rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{7}})(?:\.(?:0|[1-9][0-9]*))?$"
 )
-CONFORMING_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
+COUNTER_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
 LEGACY_V_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}v[0-9]+$")
 PLATFORM_ONLY_RE = re.compile(r"^cu[0-9]+$")
 # Every shipped variant (devices/*.conf), spelled as a local label does: rtx50-win is
@@ -63,11 +63,11 @@ TUNED_VARIANT_RE = re.compile(
 )
 
 # Classes a wheel may have and still pass the ``--files`` release gate.
-ACCEPTED = (DATED, CONFORMING)
+ACCEPTED = (DATED,)
 
 CLASS_MEANING = {
     DATED: "current rule (<variant>.cu<cuda>.<YYYYMMDD>[.<seq>])",
-    CONFORMING: "tuning.N counter (previous rule; accepted until consumers migrate)",
+    COUNTER: "tuning.N counter (previous rule, retired 2026-12-12; kept, not renamed)",
     LEGACY_V: "legacy tuning.vN (fused counter; kept, not renamed)",
     PRE_MARKER: "tuned variant but no tuning counter",
     PLATFORM_ONLY: "platform tag only, e.g. +cu133 (upstream style)",
@@ -102,8 +102,8 @@ class WheelRecord:
 class WheelVersionAudit:
     """Classify wheels and report version-style findings.
 
-    Equivalent in intent to ``gpu_tuned_local_version`` in tuned-common.sh, which
-    builds the label; this class checks labels that already exist.
+    Equivalent in intent to ``gpu_tuned_local_version_dated`` in tuned-common.sh,
+    which builds the label; this class checks labels that already exist.
     """
 
     def __init__(self, records: list[WheelRecord]) -> None:
@@ -118,8 +118,8 @@ class WheelVersionAudit:
         dated = DATED_RE.match(local)
         if dated and DateLabel.valid_date(dated.group(1)):
             return DATED
-        if CONFORMING_RE.match(local):
-            return CONFORMING
+        if COUNTER_RE.match(local):
+            return COUNTER
         if LEGACY_V_RE.match(local):
             return LEGACY_V
         if PLATFORM_ONLY_RE.match(local):
@@ -312,10 +312,10 @@ class WheelVersionAudit:
                 print(f"{count:3d}  {name:14s} {CLASS_MEANING[name]}")
             for finding in findings:
                 print(f"FINDING: {finding}")
-        not_conforming = bool(args.files) and any(
+        not_accepted = bool(args.files) and any(
             r.classification not in ACCEPTED for r in audit.records
         )
-        return 1 if (args.strict and findings) or not_conforming else 0
+        return 1 if (args.strict and findings) or not_accepted else 0
 
 
 if __name__ == "__main__":

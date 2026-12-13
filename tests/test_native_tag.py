@@ -106,16 +106,11 @@ def test_newest_bad_arguments_are_refused(
         NativeTag.newest([], variant, cuda, channel)
 
 
-def test_release_tag_problem_dated_and_counter_forms() -> None:
-    """A dated tag passes; an undated one fails, or warns when allowed."""
-    assert NativeTag.release_tag_problem("v1.0.0-20261115.1-gb10-cu134", False) == (
-        True,
-        "",
-    )
-    ok, message = NativeTag.release_tag_problem("v1.2-gb10-cu134", False)
+def test_release_tag_problem_dated_passes_undated_fails() -> None:
+    """A dated tag passes; an undated one fails (no allow flag since 2026-12-12)."""
+    assert NativeTag.release_tag_problem("v1.0.0-20261115.1-gb10-cu134") == (True, "")
+    ok, message = NativeTag.release_tag_problem("v1.2-gb10-cu134")
     assert not ok and message.startswith("ERROR: gpu_tuned_check_release_tag: ")
-    ok, message = NativeTag.release_tag_problem("v1.2-gb10-cu134", True)
-    assert ok and message.startswith("WARNING: gpu_tuned_check_release_tag: ")
 
 
 def _run(stdin: str, *argv: str) -> tuple[int, str, str]:
@@ -138,7 +133,8 @@ def test_command_newest_no_match_is_silent_rc_1() -> None:
     assert _run("", "newest-release-tag", "gb10", "cu134", "release") == (1, "", "")
 
 
-def test_command_check_release_tag_reads_allow_flag() -> None:
-    """The bash wrapper passes GPU_TUNED_ALLOW_COUNTER_LABEL as an argument."""
-    assert _run("", "check-release-tag", "v1.2-gb10-cu134", "")[0] == 1
-    assert _run("", "check-release-tag", "v1.2-gb10-cu134", "1")[0] == 0
+def test_command_check_release_tag_refuses_undated_tag() -> None:
+    """An undated tag is refused, and a second argument is a usage error."""
+    assert _run("", "check-release-tag", "v1.2-gb10-cu134")[0] == 1
+    assert _run("", "check-release-tag", "v1.0.0-20261115.1-gb10-cu134")[0] == 0
+    assert _run("", "check-release-tag", "v1.2-gb10-cu134", "1")[0] == 64

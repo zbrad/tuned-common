@@ -70,9 +70,9 @@ class ReleaseGates:
         return values
 
     @staticmethod
-    def run(values: dict[str, str], allow_counter: bool) -> Lines:
+    def run(values: dict[str, str]) -> Lines:
         """Every gate's line, (passed, text), in bash's order, from the current dir."""
-        gates = _Gates(values, allow_counter)
+        gates = _Gates(values)
         gates.check()
         return gates.lines
 
@@ -135,17 +135,16 @@ class ReleaseGates:
 class _Gates:
     """One run of the gates: collects (passed, text) lines in order."""
 
-    def __init__(self, values: dict[str, str], allow_counter: bool) -> None:
-        """The gate inputs, as parsed; GPU_TUNED_ALLOW_COUNTER_LABEL as a flag."""
+    def __init__(self, values: dict[str, str]) -> None:
+        """The gate inputs, as parsed."""
         self.values = values
-        self.allow_counter = allow_counter
         self.lines: Lines = []
         self.git = GitRepo(Path("."))
 
     def check(self) -> None:
         """Run every gate, in the order and with the words of the bash function."""
         v = self.values
-        tag_ok, _ = NativeTag.release_tag_problem(v["tag"], self.allow_counter)
+        tag_ok, _ = NativeTag.release_tag_problem(v["tag"])
         self._gate(
             tag_ok, "tag carries a date label", f"tag {v['tag']} carries no date label"
         )

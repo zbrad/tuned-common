@@ -72,9 +72,7 @@ def checkout(tmp_path: Path, monkeypatch: MonkeyPatch) -> _Checkout:
 def _publisher(gh: GhCli) -> tuple[ReleasePublish, list[tuple[bool, str]]]:
     """A publisher whose lines are collected."""
     said: list[tuple[bool, str]] = []
-    publisher = ReleasePublish(
-        gh, lambda out, text: said.append((out, text)), ".", False
-    )
+    publisher = ReleasePublish(gh, lambda out, text: said.append((out, text)), ".")
     return publisher, said
 
 
@@ -220,11 +218,13 @@ def test_clean_tree_outside_a_checkout_names_pwd(
 )
 def test_wheel_label_problem(path: str, ok: bool, start: str) -> None:
     """Dated labels pass; a bad date, no variant, a counter and a non-wheel fail."""
-    passed, message = WheelLabel.problem(path, allow_counter=False)
+    passed, message = WheelLabel.problem(path)
     assert passed == ok and message.startswith(start)
 
 
-def test_wheel_label_counter_allowed_warns() -> None:
-    """GPU_TUNED_ALLOW_COUNTER_LABEL=1 accepts the retired counter, loudly."""
-    passed, message = WheelLabel.problem("/d/fa-2.8+gb10.cu134.tuning.3-x-y.whl", True)
-    assert passed and message.startswith("WARNING: gpu_tuned_check_wheel_label: ")
+def test_wheel_label_counter_is_refused() -> None:
+    """The retired tuning.N counter is refused; there is no allow flag (2026-12-12)."""
+    passed, message = WheelLabel.problem("/d/fa-2.8+gb10.cu134.tuning.3-x-y.whl")
+    assert not passed
+    assert message.startswith("ERROR: gpu_tuned_check_wheel_label: ")
+    assert "tuning.3" in message

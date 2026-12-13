@@ -140,21 +140,13 @@ class NativeTag:
         return None, None
 
     @staticmethod
-    def release_tag_problem(tag: str, allow_counter: bool) -> tuple[bool, str]:
+    def release_tag_problem(tag: str) -> tuple[bool, str]:
         """(acceptable, message): a release tag must carry the date label.
 
-        With <allow_counter> (GPU_TUNED_ALLOW_COUNTER_LABEL=1) a tag without one is
-        accepted with a warning; message is "" for a dated tag.
+        message is "" for a dated tag.
         """
         if ReleaseLabel.date_label(tag) is not None:
             return True, ""
-        if allow_counter:
-            return True, (
-                f"WARNING: gpu_tuned_check_release_tag: '{tag}' carries no date label "
-                "(GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to "
-                "v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-cu<cuda> (native) or "
-                "<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] (wheel)."
-            )
         return False, (
             f"ERROR: gpu_tuned_check_release_tag: release tag '{tag}' carries no date "
             "label. Native tags are v<upstream-version>-<YYYYMMDD>.<seq>-<variant>-"

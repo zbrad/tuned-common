@@ -41,14 +41,13 @@ Commands (the bash function each serves):
     native-tag-fields <tag>                  gpu_tuned_native_tag_fields
     newest-release-tag <variant> <cuNNN> <channel>   (tags on stdin)
                                              gpu_tuned_newest_release_tag
-    check-release-tag <tag> <allow-counter>  gpu_tuned_check_release_tag
+    check-release-tag <tag>                  gpu_tuned_check_release_tag
     require-clean-tree <pwd>                 gpu_tuned_require_clean_tree
     require-pushed <dir>                     gpu_tuned_require_pushed
-    release-gates <allow-counter> [<key>=<value>...]
-                                             gpu_tuned_release_gates
+    release-gates [<key>=<value>...]         gpu_tuned_release_gates
     release-ready <prerelease> <marker> <repo> <tag> <title> <notes> [<asset>...]
                                              gpu_tuned_release_ready
-    check-wheel-label <path> <allow-counter> gpu_tuned_check_wheel_label
+    check-wheel-label <path>                 gpu_tuned_check_wheel_label
     assert-versioned-runpath [<so>...]       gpu_tuned_assert_versioned_runpath
     verify-toolkit-libs <cuda-home> <toolkit-lib-dir> [<elf>...]
                                              gpu_tuned_verify_toolkit_libs
@@ -67,10 +66,9 @@ Commands (the bash function each serves):
                                              gpu_tuned_verify_cccl_toolkit_match
     verify-bundled-cuda-flavor <cuda-version> [<file>...]
                                              gpu_tuned_verify_bundled_cuda_flavor
-    publish-release <pwd> <allow-counter> <prerelease> <target> <repo> <tag> <title>
-        <notes> [<asset>...]                 gpu_tuned_publish_release
-    publish-ready <pwd> <allow-counter> <target> <marker>
-                                             gpu_tuned_publish_ready
+    publish-release <pwd> <prerelease> <target> <repo> <tag> <title> <notes>
+        [<asset>...]                         gpu_tuned_publish_release
+    publish-ready <pwd> <target> <marker>    gpu_tuned_publish_ready
 
 Exit status: 0 ok, 1 refused (the bash function's failure), 64 usage.
 """
@@ -210,8 +208,8 @@ class ShellCommands:
             ),
             "check-release-tag": (
                 "gpu_tuned_check_release_tag",
-                2,
-                2,
+                1,
+                1,
                 self.check_release_tag,
             ),
             "require-clean-tree": (
@@ -221,21 +219,21 @@ class ShellCommands:
                 self.require_clean_tree,
             ),
             "require-pushed": ("gpu_tuned_require_pushed", 1, 1, self.require_pushed),
-            "release-gates": ("gpu_tuned_release_gates", 1, _ANY, self.release_gates),
+            "release-gates": ("gpu_tuned_release_gates", 0, _ANY, self.release_gates),
             "release-ready": ("gpu_tuned_release_ready", 6, _ANY, self.release_ready),
             "check-wheel-label": (
                 "gpu_tuned_check_wheel_label",
-                2,
-                2,
+                1,
+                1,
                 self.check_wheel_label,
             ),
             "publish-release": (
                 "gpu_tuned_publish_release",
-                8,
+                7,
                 _ANY,
                 self.publish_release,
             ),
-            "publish-ready": ("gpu_tuned_publish_ready", 4, 4, self.publish_ready),
+            "publish-ready": ("gpu_tuned_publish_ready", 3, 3, self.publish_ready),
             "assert-versioned-runpath": (
                 "gpu_tuned_assert_versioned_runpath",
                 0,
@@ -563,8 +561,8 @@ class ShellCommands:
         self._print(tag)
 
     def check_release_tag(self, args: list[str]) -> None:
-        """Refuse a release tag without a date label (a warning when allowed)."""
-        ok, message = NativeTag.release_tag_problem(args[0], args[1] == "1")
+        """Refuse a release tag without a date label."""
+        ok, message = NativeTag.release_tag_problem(args[0])
         if message:
             self._say([(ERR, message)])
         if not ok:
@@ -581,10 +579,10 @@ class ShellCommands:
     def release_gates(self, args: list[str]) -> None:
         """Every release gate's ok/FAIL line; rc 1 if one failed, 2 on a bad key."""
         try:
-            values = ReleaseGates.parse(args[1:])
+            values = ReleaseGates.parse(args)
         except KeyError as error:
             raise _Refused(f"unknown key '{error.args[0]}'", end="", rc=2) from None
-        lines = ReleaseGates.run(values, allow_counter=args[0] == "1")
+        lines = ReleaseGates.run(values)
         self._verdict(all(passed for passed, _ in lines), lines)
 
     def release_ready(self, args: list[str]) -> None:
@@ -600,7 +598,7 @@ class ShellCommands:
 
     def check_wheel_label(self, args: list[str]) -> None:
         """Refuse a wheel file name without the date-form local version."""
-        ok, message = WheelLabel.problem(args[0], args[1] == "1")
+        ok, message = WheelLabel.problem(args[0])
         if message:
             self._say([(ERR, message)])
         if not ok:
@@ -608,15 +606,15 @@ class ShellCommands:
 
     def publish_release(self, args: list[str]) -> None:
         """gh release create, after the clean-tree, pushed, tag and wheel checks."""
-        pwd, allow, prerelease, target, *release = args[:8]
-        publisher = self._publisher(pwd, allow)
-        if not publisher.publish_release(release, args[8:], prerelease == "1", target):
+        pwd, prerelease, target, *release = args[:7]
+        publisher = self._publisher(pwd)
+        if not publisher.publish_release(release, args[7:], prerelease == "1", target):
             raise _Refused("")
 
     def publish_ready(self, args: list[str]) -> None:
         """publish.sh: check the ready-marker's record, publish it, retire it."""
-        pwd, allow, target, marker = args
-        if not self._publisher(pwd, allow).publish_ready(marker, target):
+        pwd, target, marker = args
+        if not self._publisher(pwd).publish_ready(marker, target):
             raise _Refused("")
 
     def assert_versioned_runpath(self, args: list[str]) -> None:
@@ -700,13 +698,12 @@ class ShellCommands:
         if rc:
             raise _Refused("", rc=rc)
 
-    def _publisher(self, pwd: str, allow: str) -> ReleasePublish:
+    def _publisher(self, pwd: str) -> ReleasePublish:
         """A ReleasePublish whose lines go to this command's streams, flushed."""
         return ReleasePublish(
             GhCli(),
             lambda on_stdout, text: self._say([(OUT if on_stdout else ERR, text)]),
             pwd,
-            allow == "1",
         )
 
     def _verdict(self, passed: bool, lines: list[tuple[bool, str]]) -> None:

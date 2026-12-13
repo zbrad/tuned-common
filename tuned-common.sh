@@ -402,7 +402,7 @@ gpu_tuned_public_repo_url() {
 #    sits on. nearest is the closest upstream tag at or before it and the
 #    distance from it; our own tuning-* tags are excluded.
 #  - Never fetches. upstream/* is as fresh as the last fetch; build-time
-#    freshness is gpu_tuned_check_main_current's job, not the stamp's.
+#    freshness is not the stamp's job.
 #  - Non-forks stamp "upstream none"; an undeclared ref stamps
 #    "ref undeclared"; an unresolvable one "base unknown".
 gpu_tuned_git_provenance() {
@@ -993,12 +993,11 @@ gpu_tuned_verify_bundled_cuda_flavor() {
 # carries a date-form local version: <public>+[<scm>.]<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] with a
 # real calendar date and no ".0" sequence (docs/VERSIONING.md). Reads the file NAME only, so it
 # runs before anything is uploaded. The same rule as tools/wheel_version_audit.py's DATED class
-# (tests/test_wheel_version_audit.py cross-checks the two). GPU_TUNED_ALLOW_COUNTER_LABEL=1 also
-# accepts the retired <variant>.cu<cuda>.tuning.<N> counter, for a repo not yet migrated; it says
-# so loudly. Anything else (no label, platform-only +cu133, legacy tuning.vN) is refused.
+# (tests/test_wheel_version_audit.py cross-checks the two). Anything else (no label, platform-only
+# +cu133, the retired tuning.N counter, legacy tuning.vN) is refused.
 # Python since 2026-12-12: tuned_common.shell_commands (check-wheel-label, on WheelLabel); the text above is its specification.
 gpu_tuned_check_wheel_label() {
-    _gpu_tuned_py check-wheel-label "${1:-}" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}"
+    _gpu_tuned_py check-wheel-label "${1:-}"
 }
 
 # gpu_tuned_check_release_tag <tag> -- refuses (returns 1) unless the release tag carries the
@@ -1006,12 +1005,11 @@ gpu_tuned_check_wheel_label() {
 # (or the older v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda>), or a
 # wheel tag whose version ends .cu<cuda>.<YYYYMMDD>[.<seq>]. It is gpu_tuned_date_label's own
 # grammar, so what is accepted here is what the sequence allocator sees as taken. A commit count,
-# an upstream version or a sha never names a release. GPU_TUNED_ALLOW_COUNTER_LABEL=1 also accepts a
-# tag the allocator cannot read (the retired counter and upstream-version forms), for a repo not yet
-# migrated; it says so loudly. Reads the tag text only, so it runs before anything reaches gh.
+# an upstream version or a sha never names a release. Reads the tag text only, so it runs before
+# anything reaches gh.
 # Python since 2026-12-12: tuned_common.shell_commands (check-release-tag, on NativeTag); the text above is its specification.
 gpu_tuned_check_release_tag() {
-    _gpu_tuned_py check-release-tag "${1:-}" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}"
+    _gpu_tuned_py check-release-tag "${1:-}"
 }
 
 # gpu_tuned_verify_resolves_in <dir> <elf> <lib-regex>... -- the smoke-test proof that an extracted
@@ -1301,7 +1299,7 @@ gpu_tuned_require_pushed() {
 gpu_tuned_publish_release() {
     local repo="$1" tag="$2" title="$3" notes="$4"
     shift 4
-    _gpu_tuned_py publish-release "$(pwd)" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "${GPU_TUNED_PRERELEASE:-}" \
+    _gpu_tuned_py publish-release "$(pwd)" "${GPU_TUNED_PRERELEASE:-}" \
         "${GPU_TUNED_RELEASE_TARGET:-}" "${repo}" "${tag}" "${title}" "${notes}" "$@"
 }
 
@@ -1316,7 +1314,7 @@ gpu_tuned_publish_release() {
 # Prints "  ok:" / "  FAIL:" lines; rc 1 if any failed. A repo adds its own gates around the call with the same format.
 # Python since 2026-12-12: tuned_common.shell_commands (release-gates, on ReleaseGates); the text above is its specification.
 gpu_tuned_release_gates() {
-    _gpu_tuned_py release-gates "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "$@"
+    _gpu_tuned_py release-gates "$@"
 }
 
 # gpu_tuned_release_marker_clear <marker> -- release.sh calls this first, so a failing run leaves no marker.
@@ -1341,7 +1339,7 @@ gpu_tuned_release_ready() {
 # Python since 2026-12-12: tuned_common.shell_commands (publish-ready, on ReleasePublish); the text above is its specification.
 gpu_tuned_publish_ready() {
     local marker="${1:?marker}"
-    _gpu_tuned_py publish-ready "$(pwd)" "${GPU_TUNED_ALLOW_COUNTER_LABEL:-}" "${GPU_TUNED_RELEASE_TARGET:-}" "${marker}"
+    _gpu_tuned_py publish-ready "$(pwd)" "${GPU_TUNED_RELEASE_TARGET:-}" "${marker}"
 }
 
 # gpu_tuned_verify_venv <venv-dir> <repo-root> — sanity-checks an existing
@@ -1418,50 +1416,6 @@ gpu_tuned_variant_label() {
     printf '%s\n' "${1//-/.}"
 }
 
-# gpu_tuned_local_version <variant> <cuda-compact> <tuning-count> -- prints
-# the canonical PEP 440 local-version label for a tuned wheel:
-#   <variant>.cu<cuda-compact>.tuning.<count>     e.g. gb10.cu134.tuning.34
-# This is the ONE place that format is defined; every wheel script calls it
-# rather than hand-building the string. Rules enforced (see
-# docs/VERSIONING.md for the reasoning and sources):
-#   - dot-separated, lowercase alphanumerics only. PEP 440 normalizes "-"
-#     and "_" to "." and lowercases, so any other form makes the wheel
-#     filename differ from the string we built (tags/titles then disagree).
-#   - the counter is its own PURELY NUMERIC segment ("tuning.34", not
-#     "tuning.v34" / "tuned34"): numeric segments compare as integers, a
-#     fused letter+digit segment compares as text (v100 sorts below v9).
-#   - the counter is canonical decimal (no leading zeros): PEP 440
-#     normalizes numeric segments, so "007" becomes "7" and a filename
-#     containing "007" no longer matches its own metadata (real-world
-#     failure: NVIDIA's Jetson torch wheels with "nv24.08", rejected by uv).
-# Errors (return 1, message on stderr) rather than emitting a bad label.
-gpu_tuned_local_version() {
-    local variant="${1:-}" cuda="${2:-}" count="${3:-}" vlabel
-    if ! vlabel="$(gpu_tuned_variant_label "${variant}")"; then
-        echo "ERROR: gpu_tuned_local_version: variant '${variant}' must be lowercase alphanumeric, optionally joined by '-' (e.g. gb10, rtx50-win)." >&2
-        return 1
-    fi
-    if [[ ! "${cuda}" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: gpu_tuned_local_version: cuda-compact '${cuda}' must be digits only (e.g. 134 for CUDA 13.4)." >&2
-        return 1
-    fi
-    if [[ ! "${count}" =~ ^(0|[1-9][0-9]*)$ ]]; then
-        echo "ERROR: gpu_tuned_local_version: tuning count '${count}' must be a canonical decimal integer (no leading zeros, no letters): PEP 440 normalizes numeric segments, so a padded count would not match its own wheel filename. See docs/VERSIONING.md." >&2
-        return 1
-    fi
-    echo "${vlabel}.cu${cuda}.tuning.${count}"
-}
-
-# gpu_tuned_tuning_label <version-string> -- prints the "tuning.<N>" part of
-# a tuned version (e.g. "0.7.0+gb10.cu134.tuning.149" -> "tuning.149"), or
-# nothing (still exit 0) if the version doesn't carry one -- e.g. a wheel
-# built before the marker existed, or the legacy "tuning.v<N>" form
-# (see docs/VERSIONING.md, "Backfill"). Never fails: callers run under
-# `set -o pipefail`, where a no-match grep would otherwise abort them.
-gpu_tuned_tuning_label() {
-    printf '%s' "${1:-}" | grep -oE 'tuning\.[0-9]+' | head -1 || true
-}
-
 # gpu_tuned_valid_date <YYYYMMDD> -- succeeds only for an 8-digit date that is a
 # real calendar day and does not start with 0 (a leading zero is stripped by
 # PEP 440 normalization, so it would not match its own wheel filename). The date
@@ -1479,9 +1433,8 @@ gpu_tuned_valid_date() {
 # PEP 440 would make that substitution itself and leave the filename disagreeing
 # with the string. The release tag keeps the hyphen (gpu_tuned_native_tag).
 # e.g. "0.7.0+gb10.cu134.20261010.0" and, for a second build the same day,
-# "0.7.0+gb10.cu134.20261010.1". Replaces "<variant>.cu<cuda>.tuning.<N>" (user
-# decision 2026-10-11, docs/VERSIONING.md); gpu_tuned_local_version is kept for
-# consumers that have not migrated.
+# "0.7.0+gb10.cu134.20261010.1". Replaced "<variant>.cu<cuda>.tuning.<N>" (user
+# decision 2026-10-11, docs/VERSIONING.md); the counter form's code was removed 2026-12-12.
 #
 # <seq> is the build's sequence within its date: 0 (the default) is the first
 # build; it is always written, as in the native release tag (v0.<date>.<seq>), so
@@ -2262,55 +2215,6 @@ gpu_tuned_verify_unique_sonames() {
     # The stage's files are globbed here, so they come in the order bash sorts them (the locale's).
     _gpu_tuned_py verify-unique-sonames "${1:-}" "${2:--}" "${3:-}" "${4:-}" "${5:-${GPU_TUNED_SO_MARK_RE:-}}" \
         "${GPU_TUNED_SO_MARK}" "${1:-}"/*
-}
-
-# gpu_tuned_check_main_current [repo-dir] -- fails loudly if the tuning counter
-# (git rev-list --count main..HEAD, see gpu_tuned_tuning_count) would include
-# upstream's commits rather than only ours. That happens when upstream has been
-# merged into HEAD but local `main` was not fast-forwarded to `upstream/main`
-# afterwards: those commits are in main..HEAD but are not ours. (A plain
-# `git fetch upstream` without a merge is fine and does not trip this.)
-# Measured exactly: <stale> = count(main..HEAD) - count(HEAD --not main
-# upstream/main). Returns 1 with the fix command when <stale> > 0, unless
-# GPU_TUNED_ALLOW_STALE_MAIN is set (then a loud warning and return 0). With no
-# `upstream` remote or no fetched upstream/main the check cannot run, so it
-# warns on stderr and returns 0. A missing local `main` is always an error.
-gpu_tuned_check_main_current() {
-    local dir="${1:-.}" total ours stale
-    if ! git -C "${dir}" rev-parse --verify --quiet refs/heads/main >/dev/null; then
-        echo "ERROR: gpu_tuned_check_main_current: no local 'main' branch in ${dir}; the tuning counter is git rev-list --count main..HEAD. Create it with: git fetch upstream main:main" >&2
-        return 1
-    fi
-    if ! git -C "${dir}" remote get-url upstream >/dev/null 2>&1; then
-        echo "WARNING: gpu_tuned_check_main_current: no 'upstream' remote in ${dir}; cannot verify local main is current." >&2
-        return 0
-    fi
-    if ! git -C "${dir}" rev-parse --verify --quiet refs/remotes/upstream/main >/dev/null; then
-        echo "WARNING: gpu_tuned_check_main_current: upstream/main not fetched in ${dir}; run 'git fetch upstream' so local main can be verified." >&2
-        return 0
-    fi
-    total="$(git -C "${dir}" rev-list --count main..HEAD)"
-    ours="$(git -C "${dir}" rev-list --count HEAD --not main upstream/main)"
-    stale=$(( total - ours ))
-    if (( stale > 0 )); then
-        echo "ERROR: gpu_tuned_check_main_current: local 'main' is stale in ${dir}: the tuning counter (main..HEAD = ${total}) would include ${stale} upstream commit(s); only ${ours} are ours." >&2
-        echo "  Fix: git fetch upstream main:main   (fast-forward only), then re-run. See docs/VERSIONING.md." >&2
-        if [[ -n "${GPU_TUNED_ALLOW_STALE_MAIN:-}" ]]; then
-            echo "WARNING: GPU_TUNED_ALLOW_STALE_MAIN is set; continuing with an inflated counter." >&2
-            return 0
-        fi
-        return 1
-    fi
-}
-
-# gpu_tuned_tuning_count [repo-dir] -- prints the tuning counter N for a wheel's
-# tuning.<N> label: git rev-list --count main..HEAD, after
-# gpu_tuned_check_main_current has confirmed it counts only our commits. Use it
-# instead of running git rev-list yourself; it fails loudly on a stale main.
-gpu_tuned_tuning_count() {
-    local dir="${1:-.}"
-    gpu_tuned_check_main_current "${dir}" || return 1
-    git -C "${dir}" rev-list --count main..HEAD
 }
 
 # --- Loud failures ---------------------------------------------------------

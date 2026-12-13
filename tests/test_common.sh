@@ -53,68 +53,6 @@ check "an existing ERR trap is not overridden" 1 "custom-trap" "-" \
 check "sourcing without errexit produces no output" 0 "-" "fine" \
   "source '${LIB}'; false; echo fine"
 
-# --- version helpers ---
-lv() { echo "source '${LIB}'; gpu_tuned_local_version $*"; }
-check "local_version canonical" 0 "-" "^gb10\.cu134\.tuning\.34$" "$(lv gb10 134 34)"
-check "local_version count 0 is allowed" 0 "-" "^gb10\.cu134\.tuning\.0$" "$(lv gb10 134 0)"
-check "local_version rejects leading zero" 1 "leading zeros" "-" "$(lv gb10 134 007)"
-check "local_version rejects a v-prefixed count" 1 "canonical decimal" "-" "$(lv gb10 134 v34)"
-check "local_version rejects empty count" 1 "canonical decimal" "-" "$(lv gb10 134 '""')"
-check "local_version rejects dotted cuda" 1 "digits only" "-" "$(lv gb10 13.4 5)"
-check "local_version rejects uppercase variant" 1 "lowercase" "-" "$(lv GB10 134 5)"
-tl() { echo "set -euo pipefail; source '${LIB}'; x=\"\$(gpu_tuned_tuning_label '$1')\"; echo \"[\${x}]\""; }
-check "tuning_label extracts the marker" 0 "-" "^\[tuning\.149\]$" "$(tl '0.7.0+gb10.cu134.tuning.149')"
-check "tuning_label is empty (not an error) when absent" 0 "-" "^\[\]$" "$(tl '0.7.0+gb10.cu134')"
-check "tuning_label ignores the legacy v-form" 0 "-" "^\[\]$" "$(tl '0.7.0+gb10.cu133.tuning.v28')"
-
-# --- main-behind-upstream helper ---
-# mkrepo <dir> <scenario>: an upstream bare repo + a clone with main and tuned-builds
-mkrepo() {
-    local d="$1" scenario="$2"
-    git init -q --bare -b main "${d}/up.git" && git init -q -b main "${d}/seed" && (
-        cd "${d}/seed" && git config user.email t@t && git config user.name t
-        echo 1 > f && git add f && git commit -qm base
-        git remote add origin "${d}/up.git" && git push -q origin main
-    ) && git clone -q -b main "${d}/up.git" "${d}/w" && (
-        cd "${d}/w" && git config user.email t@t && git config user.name t
-        git remote rename origin upstream
-        git checkout -q -b tuned-builds
-        for i in 1 2 3; do echo "o$i" > "o$i"; git add "o$i"; git commit -qm "ours $i"; done
-        case "${scenario}" in
-          clean) ;;
-          fetched-not-merged)
-            (cd "${d}/seed" && for i in 1 2; do echo "u$i" > "u$i"; git add "u$i"; git commit -qm "up $i"; done && git push -q origin main)
-            git fetch -q upstream ;;
-          merged-not-ff)
-            (cd "${d}/seed" && for i in 1 2; do echo "u$i" > "u$i"; git add "u$i"; git commit -qm "up $i"; done && git push -q origin main)
-            git fetch -q upstream && git merge -q --no-edit upstream/main ;;
-          merged-then-ff)
-            (cd "${d}/seed" && for i in 1 2; do echo "u$i" > "u$i"; git add "u$i"; git commit -qm "up $i"; done && git push -q origin main)
-            git fetch -q upstream main:main && git merge -q --no-edit upstream/main ;;
-          no-upstream) git remote remove upstream ;;
-          no-main) git branch -q -D main 2>/dev/null; git checkout -q --detach; git branch -q -D main 2>/dev/null; true ;;
-        esac
-    )
-}
-gh_case() { # name want-exit err-re out-re scenario [env-prefix]
-    local d; d="$(mktemp -d)"; mkrepo "${d}" "$5" >/dev/null 2>&1
-    check "$1" "$2" "$3" "$4" "${6:-} source '${LIB}'; gpu_tuned_tuning_count '${d}/w'"
-    rm -rf "${d}"
-}
-gh_case "tuning_count: clean repo prints our commit count" 0 "-" "^3$" clean
-gh_case "tuning_count: plain fetch without merge does not trip the check" 0 "-" "^3$" fetched-not-merged
-gh_case "tuning_count: upstream merged but main not fast-forwarded fails loudly" 1 "would include 2 upstream commit.*only 4 are ours" "-" merged-not-ff
-gh_case "tuning_count: stale-main error names the fix command" 1 "git fetch upstream main:main" "-" merged-not-ff
-gh_case "tuning_count: override warns loudly and still returns the count" 0 "GPU_TUNED_ALLOW_STALE_MAIN is set" "^6$" merged-not-ff "GPU_TUNED_ALLOW_STALE_MAIN=1;"
-gh_case "tuning_count: after fast-forwarding main it counts only our commits" 0 "-" "^4$" merged-then-ff
-gh_case "tuning_count: no upstream remote warns and still counts" 0 "no 'upstream' remote" "^3$" no-upstream
-gh_case "tuning_count: missing local main is an error" 1 "no local 'main' branch" "-" no-main
-mkrepo_dir="$(mktemp -d)"; mkrepo "${mkrepo_dir}" merged-not-ff >/dev/null 2>&1
-check "tuning_count: stale main prints nothing on stdout" 0 "-" "^\\[\\]$" "source '${LIB}'; X=\"\$(gpu_tuned_tuning_count '${mkrepo_dir}/w' 2>/dev/null)\" || true; echo \"[\${X}]\""
-check "check_main_current alone: stale main returns 1" 1 "local 'main' is stale" "-" "source '${LIB}'; gpu_tuned_check_main_current '${mkrepo_dir}/w'"
-check "check_main_current under set -e reports via the ERR trap too" 1 "\\[tuned\\] ERROR: command failed" "-" "set -euo pipefail; source '${LIB}'; X=\"\$(gpu_tuned_tuning_count '${mkrepo_dir}/w')\"; echo unreachable"
-rm -rf "${mkrepo_dir}"
-
 # --- build-info stamp: optional deps field ---
 # Stamp a throwaway copy of a real ELF, then read the section back.
 stamp="T=\"\$(mktemp)\"; cp /bin/true \"\$T\"; trap 'rm -f \"\$T\"' EXIT"
@@ -216,8 +154,8 @@ check "wheel_label: an scm segment before the variant passes" 0 "-" "-" "${pre};
 check "wheel_label: no local version is refused" 1 "no local version label" "-" "${pre}; gpu_tuned_check_wheel_label torch-2.15.0-cp314-cp314-linux_aarch64.whl"
 check "wheel_label: platform-only +cu133 is refused" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +cu133)"
 check "wheel_label: the counter is refused by default" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.62)"
-check "wheel_label: the counter passes with the override, loudly" 0 "retired tuning.N counter" "-" "${pre}; GPU_TUNED_ALLOW_COUNTER_LABEL=1 gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.62)"
-check "wheel_label: legacy tuning.vN is refused even with the override" 1 "is not <variant>" "-" "${pre}; GPU_TUNED_ALLOW_COUNTER_LABEL=1 gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.v34)"
+check "wheel_label: the removed GPU_TUNED_ALLOW_COUNTER_LABEL no longer admits the counter" 1 "is not <variant>" "-" "${pre}; GPU_TUNED_ALLOW_COUNTER_LABEL=1 gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.62)"
+check "wheel_label: legacy tuning.vN is refused" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.v34)"
 check "wheel_label: an impossible calendar date is refused" 1 "not a real calendar date" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.20260230)"
 check "wheel_label: a .0 sequence is accepted (first build of the date)" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.20261011.0)"
 check "wheel_label: a zero-padded sequence is refused" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.20261011.01)"
@@ -466,8 +404,8 @@ check "release_tag: the sha form is refused" 1 "carries no date label" "-" "${pr
 check "release_tag: a commit-count tag is refused" 1 "carries no date label" "-" "${pre}; gpu_tuned_check_release_tag v11258-gb10-cu133"
 check "release_tag: an impossible date is refused" 1 "carries no date label" "-" "${pre}; gpu_tuned_check_release_tag v0.20260230.0-gb10-cu134"
 check "release_tag: a hyphenated sequence is refused" 1 "carries no date label" "-" "${pre}; gpu_tuned_check_release_tag v0-20261011-0-gb10-cu134"
-check "release_tag: the counter form passes only with the override, loudly" 0 "-" "carries no date label" \
-  "${pre}; GPU_TUNED_ALLOW_COUNTER_LABEL=1 gpu_tuned_check_release_tag v11258-gb10-cu133 2>&1"
+check "release_tag: the removed GPU_TUNED_ALLOW_COUNTER_LABEL no longer admits an undated tag" 1 "carries no date label" "-" \
+  "${pre}; GPU_TUNED_ALLOW_COUNTER_LABEL=1 gpu_tuned_check_release_tag v11258-gb10-cu133"
 check "publish_release: a sha-form tag is refused before gh is called" 1 "carries no date label" "-" \
   "${pre}; ${ingate}; rc=0; gpu_tuned_publish_release o/r v26.12-gb10-cu134-g0fa8a51f title notes 'a.tar.gz#a' || rc=\$?; [ ! -s '${gate}/gh.log' ] && exit \$rc"
 check "publish_release: a dirty tree is refused before gh is ever called" 1 "dirty tree" "-" \
@@ -564,10 +502,6 @@ check "date_label: a date with no <variant>.cu<cuda>. before it is not a label" 
   "${pre}; X=\"\$(gpu_tuned_date_label '0.7.0+gb10.20261010')\"; echo \"[\${X}]\""
 check "date_label: round-trips what local_version_dated builds" 0 "-" "^20261010\.3$" \
   "${pre}; L=\"\$(gpu_tuned_local_version_dated gb10 134 20261010 3)\"; gpu_tuned_date_label \"0.7.0+\${L}\""
-check "legacy gpu_tuned_local_version is unchanged" 0 "-" "^gb10\.cu134\.tuning\.149$" \
-  "${pre}; gpu_tuned_local_version gb10 134 149"
-check "legacy gpu_tuned_tuning_label is unchanged" 0 "-" "^tuning\.149$" \
-  "${pre}; gpu_tuned_tuning_label '0.7.0+gb10.cu134.tuning.149'"
 
 # --- hyphenated variants: the host-OS suffix (rtx50-win, n1x-win) ---
 # The device name and the release tag carry "-"; a PEP 440 local label carries "."
@@ -594,8 +528,6 @@ check "dated label: a hyphenated variant is written with a dot" 0 "-" "^rtx50\.w
   "${pre}; gpu_tuned_local_version_dated rtx50-win 134 20261105 0"
 check "dated label: a malformed hyphenated variant is refused" 1 "lowercase" "-" \
   "${pre}; gpu_tuned_local_version_dated rtx50- 134 20261105 0"
-check "legacy local_version dots a hyphenated variant too" 0 "-" "^n1x\.win\.cu134\.tuning\.7$" \
-  "${pre}; gpu_tuned_local_version n1x-win 134 7"
 check "wheel_label: the dotted spelling of a hyphenated variant passes" 0 "-" "-" \
   "${pre}; gpu_tuned_check_wheel_label $(wl +rtx50.win.cu134.20261105.0)"
 check "wheel_label: a hyphen in the label is refused -- the wheel name's own fields are hyphen-delimited" 1 "is not <variant>" "-" \

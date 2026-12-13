@@ -3,8 +3,8 @@
 Port of gpu_tuned_check_wheel_label from tuned-common.sh (2026-12-12), with its
 messages: <public>+[<scm>.]<variant>.cu<cuda>.<YYYYMMDD>[.<seq>] with a real calendar
 date (docs/VERSIONING.md). It reads the file NAME only, so it runs before anything is
-uploaded. GPU_TUNED_ALLOW_COUNTER_LABEL=1 (passed in as a flag) also accepts the retired
-<variant>.cu<cuda>.tuning.<N> counter, loudly.
+uploaded. The retired <variant>.cu<cuda>.tuning.<N> counter is refused like any other
+label (its allow flag was removed 2026-12-12).
 """
 
 from logging import getLogger
@@ -22,7 +22,7 @@ class WheelLabel:
     """Whether a wheel file name may be published."""
 
     @staticmethod
-    def problem(path: str, allow_counter: bool) -> tuple[bool, str]:
+    def problem(path: str) -> tuple[bool, str]:
         """(acceptable, message); message is "" for a good dated label."""
         name = WheelLabel._basename(path)
         wheel = fullmatch(r"[A-Za-z0-9_.]+-([^-]+)-.+\.whl", name, DOTALL)
@@ -44,11 +44,6 @@ class WheelLabel:
             return False, (
                 f"ERROR: {_FN}: {name} carries {day}, which is not a real calendar "
                 "date."
-            )
-        if allow_counter and fullmatch(rf"{_PARTS}tuning\.(0|[1-9][0-9]*)", local):
-            return True, (
-                f"WARNING: {_FN}: {name} uses the retired tuning.N counter label "
-                "(GPU_TUNED_ALLOW_COUNTER_LABEL=1); migrate this repo to the date form."
             )
         return False, (
             f"ERROR: {_FN}: {name} local version '{local}' is not "
