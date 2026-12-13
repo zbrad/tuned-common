@@ -221,3 +221,31 @@ def test_ignored_pip_prefixes_venv_comes_after_home(tmp_path: Path) -> None:
         str(tmp_path / "home"), str(tmp_path / "venv")
     ) == [str(home), str(venv)]
     assert CMakeCache.ignored_pip_prefixes("", "") == []
+
+
+def test_clashing_wheels_first_listing_dist_info_decides(tmp_path: Path) -> None:
+    """The first *.dist-info listing <pkg>/ owns it, clash or not."""
+    site = tmp_path / "site-packages"
+    for name, record in (
+        ("aaa-1.dist-info", "rmm/a.py,,\n"),
+        ("libkvikio_cu13-26.12.dist-info", "kv/x,,\n"),
+        ("librmm-2.dist-info", "rmm/y,,\nzz/z,,\n"),
+    ):
+        (site / name).mkdir(parents=True)
+        (site / name / "RECORD").write_text(record, encoding="utf-8")
+    prefixes = [str(site)] + [str(site / p) for p in ("kv", "rmm", "zz")]
+    assert CMakeCache.clashing_wheels(prefixes, "") == ["libkvikio_cu13", "librmm"]
+    assert CMakeCache.clashing_wheels(prefixes, "^aaa") == ["aaa"]
+    assert CMakeCache.clashing_wheels(prefixes, "(") == []
+
+
+def test_clash_warning_has_the_nvtx3_note_only_for_librmm() -> None:
+    """librmm adds the nvtx3 note; the remove command names every wheel."""
+    assert CMakeCache.clash_warning([]) == []
+    plain = CMakeCache.clash_warning(["libcuvs_cu13"])
+    assert not any(line.startswith("nvtx3: librmm") for line in plain)
+    assert "    python3 -m pip uninstall -y libcuvs_cu13" in plain
+    assert plain[0] == "" and plain[1] == "#" * 80 and plain[-1] == ""
+    noted = CMakeCache.clash_warning(["librmm_cu13", "libkvikio"])
+    assert any(line.startswith("nvtx3: librmm") for line in noted)
+    assert "    python3 -m pip uninstall -y librmm_cu13 libkvikio" in noted

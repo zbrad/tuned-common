@@ -1741,39 +1741,11 @@ gpu_tuned_cmake_ignore_pip_prefixes() {
 # nothing built here is tested against. Only wheels whose names clash with what this fleet ships are
 # named (GPU_TUNED_CONFLICT_WHEEL_RE, default librmm, rapids_logger, libkvikio, libraft, libcuvs);
 # unrelated CMake-shipping wheels such as torch are never suggested for removal. Always returns 0; prints nothing when there are none.
+# Python since 2026-12-13: tuned_common.shell_commands (warn-pip-cmake-packages, on CMakeCache.clashing_wheels and
+# clash_warning); the text above is its specification. The package name is matched literally in RECORD (grep took it as
+# a basic regular expression).
 gpu_tuned_warn_pip_cmake_packages() {
-    local ign sp d di base names=() pkg
-    ign="$(gpu_tuned_cmake_ignore_pip_prefixes)"
-    [ -n "${ign}" ] || return 0
-    while IFS= read -r d; do
-        [ -n "${d}" ] || continue
-        case "${d}" in */site-packages) continue ;; esac
-        sp="${d%/*}"; pkg="${d##*/}"
-        for di in "${sp}"/*.dist-info; do
-            [ -f "${di}/RECORD" ] || continue
-            if grep -q "^${pkg}/" "${di}/RECORD" 2>/dev/null; then
-                base="${di##*/}"; base="${base%%-*}"
-                [[ "${base}" =~ ${GPU_TUNED_CONFLICT_WHEEL_RE:-^(librmm|rapids_logger|libkvikio|libraft|libcuvs)} ]] && names+=("${base}")
-                break
-            fi
-        done
-    done < <(printf '%s\n' "${ign}" | tr ';' '\n')
-    [ "${#names[@]}" -gt 0 ] || return 0
-    {
-        echo ""
-        echo "################################################################################"
-        echo "WARNING: stock pip wheels that ship CMake packages are installed in your user site-packages:"
-        printf '    %s\n' "${names[@]}"
-        echo "This build IGNORES them (CMAKE_IGNORE_PREFIX_PATH), so it is not affected. But they carry the"
-        echo "stock librmm/nvtx3/... names this fleet replaces, and could be loaded in place of ours at run time."
-        case " ${names[*]} " in *" librmm"*) echo "nvtx3: librmm bundles its own nvtx3. That is NOT the tuned copy: the fleet fetches nvtx3 at the pinned"; echo "rapids-cmake, tests against it and ships it. The wheel's copy is unpinned and untested here (an equal version number"; echo "does not show the contents match), so a build that used it would not be the build that was tested." ;; esac
-        echo "Remove them with:"
-        echo "    python3 -m pip uninstall -y ${names[*]}"
-        echo "(anything that depends on them, e.g. rmm-cu13 or pylibraft, must go too; pip lists dependents)"
-        echo "################################################################################"
-        echo ""
-    } >&2
-    return 0
+    _gpu_tuned_py warn-pip-cmake-packages "${HOME:-}" "${VIRTUAL_ENV:-}" "${GPU_TUNED_CONFLICT_WHEEL_RE:-}"
 }
 
 # gpu_tuned_verify_no_pip_cmake_deps <CMakeCache.txt> -- fail (rc 1, names each entry) if any *_DIR or

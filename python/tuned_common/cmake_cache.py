@@ -5,7 +5,9 @@ gpu_tuned_verify_no_pip_cmake_deps (with its helper gpu_tuned__nvtx3_from_pip), 
 slice 7, 2026-12-12. Each answers as the bash function did; the comments above those
 functions in tuned-common.sh are the specification. Since 2026-12-12 (user: "we should be
 able to glob in python just as well") gpu_tuned_cmake_ignore_pip_prefixes is here too
-(ignored_pip_prefixes), with bash's glob rules.
+(ignored_pip_prefixes), with bash's glob rules, and since 2026-12-13 (user: "convert
+gpu_tuned_warn_pip_cmake_packages") the warning about clashing wheels (clashing_wheels,
+clash_warning).
 """
 
 from locale import strxfrm
@@ -13,10 +15,13 @@ from os import listdir
 from os.path import exists, isdir, lexists
 from pathlib import Path
 from re import compile as re_compile
+from re import error as RegexError
+from re import search
 from typing import Callable, Optional
 
 from tuned_common.loader_check import LoaderCheck
 
+_CONFLICT_RE = "^(librmm|rapids_logger|libkvikio|libraft|libcuvs)"
 _ENTRY_RE = re_compile(r"^[A-Za-z0-9_]+_(DIR|ROOT):[A-Z]+=")
 _SKIPPED_RE = re_compile(r"^(CMAKE_|SWIG_DIR:)")
 _NVTX3_RE = re_compile(r"^nvtx3_DIR:[A-Z]+=")
@@ -166,6 +171,84 @@ class CMakeCache:
         if any(lexists(f"{package}/{lib}/cmake") for lib in libs):
             return True
         return lexists(f"{package}/share/cmake")
+
+    @staticmethod
+    def clashing_wheels(prefixes: list[str], conflict_re: str) -> list[str]:
+        """The wheels that installed a CMake-shipping package and clash with the fleet.
+
+        For each package directory in <prefixes> (the site-packages entries themselves
+        are skipped), the first *.dist-info beside it, in glob order, whose RECORD has
+        a line starting with "<package>/" owns it; its distribution name (up to the
+        first "-") is kept when <conflict_re> (an ERE, default librmm, rapids_logger,
+        libkvikio, libraft, libcuvs) matches it. In prefix order, repeats kept.
+
+        The package name is matched literally: bash's grep took it as a basic regular
+        expression, which differs only for names holding ".", "*", "[" or "\\".
+        """
+        pattern = conflict_re or _CONFLICT_RE
+        names = []
+        for prefix in prefixes:
+            if prefix.endswith("/site-packages"):
+                continue
+            site, package = prefix.rsplit("/", 1)
+            for info in CMakeCache._glob(
+                site, lambda name: name.endswith(".dist-info")
+            ):
+                if not CMakeCache._records(f"{site}/{info}/RECORD", package):
+                    continue
+                base = info.split("-", 1)[0]
+                try:
+                    clashes = search(pattern, base) is not None
+                except RegexError:
+                    clashes = False
+                if clashes:
+                    names.append(base)
+                break
+        return names
+
+    @staticmethod
+    def clash_warning(names: list[str]) -> list[str]:
+        """The stderr block naming <names> and how to remove them; [] for none."""
+        if not names:
+            return []
+        lines = [
+            "",
+            "#" * 80,
+            "WARNING: stock pip wheels that ship CMake packages are installed in your "
+            "user site-packages:",
+            *[f"    {name}" for name in names],
+            "This build IGNORES them (CMAKE_IGNORE_PREFIX_PATH), so it is not affected. "
+            "But they carry the",
+            "stock librmm/nvtx3/... names this fleet replaces, and could be loaded in "
+            "place of ours at run time.",
+        ]
+        if any(name.startswith("librmm") for name in names):
+            lines += [
+                "nvtx3: librmm bundles its own nvtx3. That is NOT the tuned copy: the "
+                "fleet fetches nvtx3 at the pinned",
+                "rapids-cmake, tests against it and ships it. The wheel's copy is "
+                "unpinned and untested here (an equal version number",
+                "does not show the contents match), so a build that used it would not be "
+                "the build that was tested.",
+            ]
+        return lines + [
+            "Remove them with:",
+            f"    python3 -m pip uninstall -y {' '.join(names)}",
+            "(anything that depends on them, e.g. rmm-cu13 or pylibraft, must go too; "
+            "pip lists dependents)",
+            "#" * 80,
+            "",
+        ]
+
+    @staticmethod
+    def _records(record: str, package: str) -> bool:
+        """<record> is a readable file with a line starting "<package>/"."""
+        try:
+            data = Path(record).read_bytes() if Path(record).is_file() else b""
+        except OSError:
+            return False
+        start = f"{package}/".encode("utf-8")
+        return any(line.startswith(start) for line in data.split(b"\n"))
 
     @staticmethod
     def pip_entries(cache: Path, ignored: str) -> list[str]:

@@ -43,6 +43,8 @@ Commands (the bash function each serves):
                                              gpu_tuned_assert_cmake_cache_consistent
     cmake-ignore-pip-prefixes <home> <virtual-env>
                                              gpu_tuned_cmake_ignore_pip_prefixes
+    warn-pip-cmake-packages <home> <virtual-env> <conflict-re>
+                                             gpu_tuned_warn_pip_cmake_packages
     verify-no-pip-cmake-deps <cache> <home> <virtual-env>
                                              gpu_tuned_verify_no_pip_cmake_deps
     verify-json-fields <json> [<name[:type]=expected>...]
@@ -216,6 +218,12 @@ class ShellCommands:
                 2,
                 2,
                 self.cmake_ignore_pip_prefixes,
+            ),
+            "warn-pip-cmake-packages": (
+                "gpu_tuned_warn_pip_cmake_packages",
+                3,
+                3,
+                self.warn_pip_cmake_packages,
             ),
             "verify-no-pip-cmake-deps": (
                 "gpu_tuned_verify_no_pip_cmake_deps",
@@ -587,6 +595,13 @@ class ShellCommands:
     def cmake_ignore_pip_prefixes(self, args: list[str]) -> None:
         """The ;-separated prefixes, with no newline (bash's printf '%s')."""
         self._stdout.write(";".join(self._pip_prefixes(args[0], args[1])))
+
+    def warn_pip_cmake_packages(self, args: list[str]) -> None:
+        """The clashing-wheel warning on stderr; always rc 0."""
+        names = CMakeCache.clashing_wheels(
+            self._pip_prefixes(args[0], args[1]), args[2]
+        )
+        self._say([(ERR, line) for line in CMakeCache.clash_warning(names)])
 
     @staticmethod
     def _pip_prefixes(home: str, virtual_env: str) -> list[str]:
