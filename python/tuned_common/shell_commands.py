@@ -294,6 +294,12 @@ class ShellCommands:
             ),
             "audit-deps": ("gpu_tuned_audit_deps", 4, _ANY, self.audit_deps),
             "check-pytest": ("gpu_tuned_check_pytest", 2, 2, self.check_pytest),
+            "verify-consumer-configure": (
+                "gpu_tuned_verify_consumer_configure",
+                2,
+                _ANY,
+                self.verify_consumer_configure,
+            ),
             "freeze-requirements": (
                 "gpu_tuned_freeze_requirements",
                 3,
@@ -740,6 +746,14 @@ class ShellCommands:
         if problem is not None:
             self._say([(ERR, problem)])
             raise _Refused("")
+
+    def verify_consumer_configure(self, args: list[str]) -> None:
+        """<home> <virtual-env> [<package-dir> <cmake-package>...]: a consumer configures."""
+        home, virtual_env, *rest = args
+        package, names = (rest[0], rest[1:]) if rest else ("", [])
+        ignored = ";".join(self._pip_prefixes(home, virtual_env)) if rest else ""
+        rc, lines = CMakeCache.consumer_configure(package, names, ignored)
+        self._checked(rc, [(False, line) for line in lines])
 
     def cmake_ignore_pip_prefixes(self, args: list[str]) -> None:
         """The ;-separated prefixes, with no newline (bash's printf '%s')."""
