@@ -35,6 +35,8 @@ check "every advisory accepted with a reason passes" "${W}/vuln" 0 'ACCEPTED: ji
 
 mkvenv "${W}/clean" "Jinja2==3.1.6" "pip>=25.3" "setuptools>=84.2"
 check "a venv with no fixable advisory passes" "${W}/clean" 0 '^RESULT: no vulnerable package has a fix available$' "${W}/empty.txt"
+mkdir -p "${W}/oldbin"; printf '#!/bin/sh\nexit 1\n' > "${W}/oldbin/python3"; chmod +x "${W}/oldbin/python3"
+PATH="${W}/oldbin:${PATH}" check "a python3 first on PATH that does not run is passed over for the audit venv" "${W}/clean" 0 '^RESULT: no vulnerable package has a fix available$' "${W}/empty.txt"
 
 # A local version (like torch 2.11.0+cpu) is audited as its base version, with a note.
 mkdir -p "${W}/lsrc/markupsafe-2.1.5+local/markupsafe-2.1.5+local.dist-info" "${W}/lout"

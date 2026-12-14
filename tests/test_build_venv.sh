@@ -46,5 +46,23 @@ cp -a "${V1}" "${W}/copied" 2>/dev/null
 out="$(in_subshell bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; gpu_tuned_setup_build_venv "$2" "$3"' _ "${HERE}/../tuned-common.sh" "${W}/copied" "${W}/repo1")"; rc=$?
 [[ ${rc} -ne 0 ]] && ok "a venv copied from another path is refused" || bad "copied venv accepted" "${out}"
 
+# 6. python3 first on PATH that does not run (or is too old): the venv comes from the python3.14 the resolver finds
+mkdir -p "${W}/oldbin"; printf '#!/bin/sh\nexit 1\n' > "${W}/oldbin/python3"; chmod +x "${W}/oldbin/python3"
+if command -v python3.14 >/dev/null; then
+    out="$(in_subshell env PATH="${W}/oldbin:${PATH}" bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; gpu_tuned_setup_build_venv "$2" "$3"' _ "${HERE}/../tuned-common.sh" "${W}/shimmed" "${W}/repo1")"; rc=$?
+    [[ ${rc} -eq 0 ]] && _gpu_tuned_py_ok "${W}/shimmed/bin/python" && ok "a broken python3 first on PATH is passed over for python3.14" || bad "venv with a broken python3 first (rc=${rc})" "${out}"
+else
+    echo "skip: no python3.14 on PATH for the broken-python3 case"
+fi
+
+# 7. a reused venv made by an older Python is refused before it is activated
+if command -v python3.12 >/dev/null; then
+    python3.12 -m venv "${W}/old312"
+    out="$(in_subshell bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; gpu_tuned_setup_build_venv "$2" "$3" && echo "VIRTUAL_ENV=${VIRTUAL_ENV:-}"' _ "${HERE}/../tuned-common.sh" "${W}/old312" "${W}/repo1")"; rc=$?
+    [[ ${rc} -ne 0 && "${out}" == *"runs Python 3.12"*"older than ${_GPU_TUNED_PY_MIN}"* && "${out}" != *VIRTUAL_ENV=* ]] && ok "a reused Python 3.12 venv is refused" || bad "old venv reuse (rc=${rc})" "${out}"
+else
+    echo "skip: no python3.12 to make an old venv with"
+fi
+
 echo "${PASS} passed, ${FAIL} failed"
 [[ ${FAIL} -eq 0 ]]

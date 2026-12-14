@@ -799,18 +799,19 @@ gpu_tuned_smoke_wheel() {
         gpu_tuned_check_wheel_label "${wheel}" || return 1
     fi
 
-    local pytag interp_tag
+    local py pytag interp_tag
+    py="$(_gpu_tuned_py_bin "${fn}")" || return 1
     pytag="$(printf '%s' "${base}" | sed -E 's/^[^-]+-[^-]+-([^-]+)-.*/\1/')"
-    interp_tag="$(python3 -c 'import sys; print(f"cp{sys.version_info[0]}{sys.version_info[1]}")')" || return 1
+    interp_tag="$("${py}" -c 'import sys; print(f"cp{sys.version_info[0]}{sys.version_info[1]}")')" || return 1
     if [[ "${pytag}" == cp* && "${pytag}" != "${interp_tag}" ]]; then
-        echo "ERROR: ${fn}: ${base} is built for ${pytag} but python3 is ${interp_tag}; the smoke test would load nothing." >&2
+        echo "ERROR: ${fn}: ${base} is built for ${pytag} but ${py} is ${interp_tag}; the smoke test would load nothing." >&2
         return 1
     fi
 
     local venv work rc=0
     work="$(mktemp -d)"
     venv="${work}/venv"
-    python3 -m venv "${venv}" || { rm -rf "${work}"; return 1; }
+    "${py}" -m venv "${venv}" || { rm -rf "${work}"; return 1; }
     local pip_args=(install --quiet)
     if [[ -n "${GPU_TUNED_SMOKE_FIND_LINKS:-}" ]]; then
         pip_args+=(--no-index --find-links "${GPU_TUNED_SMOKE_FIND_LINKS}" --find-links "$(dirname "${wheel}")")
@@ -1200,15 +1201,21 @@ _gpu_tuned_py_script() {
 # for now). Older Pythons get no fallback.
 _GPU_TUNED_PY_MIN="3.14.10"
 
+# _gpu_tuned_py_ok <python> -- true when <python> runs and is at least _GPU_TUNED_PY_MIN.
+_gpu_tuned_py_ok() {
+    "${1}" -I -c 'import sys; sys.exit(sys.version_info[:3] < tuple(map(int, sys.argv[1].split("."))))' \
+        "${_GPU_TUNED_PY_MIN}" 2>/dev/null
+}
+
 # _gpu_tuned_py_bin <caller> -- prints the first of python3, python3.15, python3.14 on PATH that is at least
 # _GPU_TUNED_PY_MIN, or fails loudly naming each one it found. Ubuntu 24.04's /usr/bin/python3 is 3.12, so python3
-# alone is not enough. _gpu_tuned_py keeps the answer in _GPU_TUNED_PY_BIN for the rest of the shell.
+# alone is not enough. _gpu_tuned_py keeps the answer in _GPU_TUNED_PY_BIN for the rest of the shell; the functions
+# that make a venv (smoke, audit, build venv) ask it again each time, so a removed venv is never reused.
 _gpu_tuned_py_bin() {
     local cand path found=""
     for cand in python3 python3.15 python3.14; do
         path="$(command -v "${cand}")" || continue
-        if "${path}" -I -c 'import sys; sys.exit(sys.version_info[:3] < tuple(map(int, sys.argv[1].split("."))))' \
-            "${_GPU_TUNED_PY_MIN}" 2>/dev/null; then
+        if _gpu_tuned_py_ok "${path}"; then
             printf '%s\n' "${path}"; return 0
         fi
         found+=" ${path} $("${path}" -I -c 'import platform; print(platform.python_version())' 2>/dev/null \
@@ -1957,8 +1964,10 @@ gpu_tuned_audit_venv() {
             # Python since 2026-12-12: tuned_common.shell_commands (audit-freeze-reqs, on PipAuditReport); the heredoc it replaced is in git history.
             _gpu_tuned_py audit-freeze-reqs "${work}/freeze.txt" > "${work}/reqs.txt" || rc=1
         fi
+        local py
+        [[ ${rc} -ne 0 ]] || py="$(_gpu_tuned_py_bin gpu_tuned_audit_venv)" || rc=1
         if [[ ${rc} -eq 0 ]]; then
-            python3 -m venv "${work}/venv" \
+            "${py}" -m venv "${work}/venv" \
                 && "${work}/venv/bin/python" -m pip install --quiet --disable-pip-version-check "pip-audit==${GPU_TUNED_PIP_AUDIT_VERSION}" \
                 || { echo "ERROR: could not set up the audit venv (network?)." >&2; rc=1; }
         fi
@@ -2110,7 +2119,8 @@ gpu_tuned_check_pytest() {
 # build still ends its own pip section with gpu_tuned_install_setuptools (C8): a later `pip install -r` can pull it back down.
 gpu_tuned_setup_build_venv() {
     local venv_dir="${1:?usage: gpu_tuned_setup_build_venv <venv-dir> <repo-root>}" repo_root="${2:?usage: gpu_tuned_setup_build_venv <venv-dir> <repo-root>}"
-    command -v python3 &>/dev/null || { echo "ERROR: python3 not found on PATH." >&2; return 1; }
+    local py
+    py="$(_gpu_tuned_py_bin gpu_tuned_setup_build_venv)" || return 1
     if [[ "${GPU_TUNED_CLEAN_VENV:-}" == "1" && -d "${venv_dir}" ]]; then
         echo "GPU_TUNED_CLEAN_VENV=1: removing ${venv_dir} for a clean rebuild"
         rm -rf "${venv_dir}"
@@ -2119,8 +2129,13 @@ gpu_tuned_setup_build_venv() {
         # Reusing the venv is the default: the install is slow. Verify it was not copied from another checkout.
         gpu_tuned_verify_venv "${venv_dir}" "${repo_root}" || return 1
     else
-        python3 -m venv "${venv_dir}" || return 1
+        "${py}" -m venv "${venv_dir}" || return 1
     fi
+    # A reused venv made by an older Python is refused, not built on: every python3 below is the venv's.
+    _gpu_tuned_py_ok "${venv_dir}/bin/python" || {
+        echo "ERROR: gpu_tuned_setup_build_venv: ${venv_dir} runs Python $("${venv_dir}/bin/python" -I -c 'import platform; print(platform.python_version())' 2>/dev/null || echo "(does not run)"), older than ${_GPU_TUNED_PY_MIN}; rerun with GPU_TUNED_CLEAN_VENV=1." >&2
+        return 1
+    }
     # shellcheck source=/dev/null
     source "${venv_dir}/bin/activate" || return 1
     python3 -m pip install --quiet --disable-pip-version-check --upgrade pip || { echo "ERROR: could not upgrade pip in ${venv_dir}." >&2; return 1; }

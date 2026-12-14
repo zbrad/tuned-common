@@ -250,7 +250,8 @@ make("toyabi", "1.0+gb10.cu134.20261011", "1.0+gb10.cu134.20261011", tag="cp27-c
 make("toymeta", "1.0+gb10.cu134.20261011", "1.0+gb10.cu134.20261011", metaver="1.0+gb10.cu134.20261010")
 make("toystatic", "1.0+gb10.cu134.20261011", "1.0")
 PY
-mkdir "${toy}/none"
+mkdir "${toy}/none" "${toy}/oldbin"
+printf '#!/bin/sh\nexit 1\n' > "${toy}/oldbin/python3"; chmod +x "${toy}/oldbin/python3"
 smoke="${pre}; export GPU_TUNED_SMOKE_FIND_LINKS='${toy}/none'"
 check "smoke: a clean wheel installs, loads, and reports one matching dist" 0 "-" "OK: gpu_tuned_smoke_wheel: toysmoke-1.0.* installs and loads cleanly" \
   "${smoke}; gpu_tuned_smoke_wheel '${toy}/toysmoke-1.0+gb10.cu134.20261011-py3-none-any.whl' toysmoke toysmoke"
@@ -268,6 +269,8 @@ check "smoke: the retired counter label is refused before any install" 1 "is not
   "${smoke}; gpu_tuned_smoke_wheel '${toy}/toyold-1.0+gb10.cu134.tuning.62-py3-none-any.whl' toyold toyold"
 check "smoke: skipping the label check is printed as SKIP" 0 "-" "SKIP: gpu_tuned_smoke_wheel: version label check" \
   "${smoke}; GPU_TUNED_SMOKE_SKIP_LABEL=1 gpu_tuned_smoke_wheel '${toy}/toyold-1.0+gb10.cu134.tuning.62-py3-none-any.whl' toyold toyold"
+check "smoke: a python3 first on PATH that does not run is passed over for python3.14" 0 "-" "OK: gpu_tuned_smoke_wheel: toysmoke-1.0.* installs and loads cleanly" \
+  "${smoke}; export PATH='${toy}/oldbin':\"\${PATH}\"; gpu_tuned_smoke_wheel '${toy}/toysmoke-1.0+gb10.cu134.20261011-py3-none-any.whl' toysmoke toysmoke"
 check "smoke: a wheel built for another python is refused up front" 1 "is built for cp27" "-" \
   "${smoke}; gpu_tuned_smoke_wheel '${toy}/toyabi-1.0+gb10.cu134.20261011-cp27-cp27mu-manylinux1_x86_64.whl' toyabi toyabi"
 check "smoke: a stamp library that is not in the wheel is refused" 1 "stamp library libnope.so not found" "-" \
