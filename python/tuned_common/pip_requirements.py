@@ -12,8 +12,9 @@ The lock's lines are sorted by `sort -f`, so in the caller's locale, as before.
 
 from collections.abc import Callable
 from logging import getLogger
-from os import remove, uname
+from os import remove
 from pathlib import Path
+from platform import machine
 from re import IGNORECASE, compile as compile_re
 from subprocess import DEVNULL, PIPE
 from subprocess import run as run_process
@@ -153,7 +154,7 @@ class PipRequirements:
             "# Locked by gpu_tuned_freeze_requirements from the build venv that "
             f"passed, for {_Name.base(requirements)}.\n"
         )
-        out.write(f"# {self._python_version()}, {uname().machine}.\n")
+        out.write(f"# {self._python_version()}, {machine()}.\n")
         out.write(f"# Regenerate: {_HOW}\n")
         out.flush()
         try:

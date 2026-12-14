@@ -28,6 +28,8 @@ Commands (the bash function each serves):
     verify-toolkit <id> <cuda-home> <toolkit-cuda-home> <nvcc-release> <nccl-version>
                                              gpu_tuned_verify_toolkit, all but its PATH
                                              gate; prints the OK line
+    check-toolkit-path <cuda-home> <first-nvcc> <path> <strict>
+                                             gpu_tuned_check_toolkit_path
     jobs                                     gpu_tuned_jobs
     assert-platform <uname-m> [<variant>]    gpu_tuned_assert_platform
     assert-host-os <os> [<variant>]          gpu_tuned_assert_host_os
@@ -63,6 +65,14 @@ Commands (the bash function each serves):
                                             gpu_tuned__verify_json_fields
     audit-deps <pip-audit-version> <allow-file> <wheel> <log> [<pip-arg>...]
                                              gpu_tuned_audit_deps
+    check-pytest <python> <spec>             gpu_tuned_check_pytest
+    freeze-requirements <python3> <requirements> <pipefail>
+                                             gpu_tuned_freeze_requirements, the lock's
+                                             text (bash redirects it and counts)
+    pip-install-requirements <python3> <spec> <unlocked> <tmpdir> <requirements>
+        [<pip-arg>...]                       gpu_tuned_pip_install_requirements
+    verify-consumer-configure <home> <virtual-env> [<package-dir> <name>...]
+                                             gpu_tuned_verify_consumer_configure
     audit-freeze-reqs <freeze.txt>           gpu_tuned_audit_venv, what to audit
     audit-verdict <audit.json> <allow-file>  _gpu_tuned_pip_audit_verdict
     verify-venv <venv-dir> <repo-root>       gpu_tuned_verify_venv
@@ -588,7 +598,7 @@ class ShellCommands:
     def check_toolkit_path(self, args: list[str]) -> None:
         """The PATH gate: <cuda-home> <first-nvcc> <path> <strict>, all from the shell."""
         cuda_home, first, path, strict = args
-        rc, lines = ToolkitSpec.check_path(cuda_home, first, path, strict == "1")
+        rc, lines = ToolkitSpec.path_gate(cuda_home, first, path, strict == "1")
         self._checked(rc, [(False, line) for line in lines])
 
     def jobs(self, args: list[str]) -> None:

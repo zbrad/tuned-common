@@ -206,7 +206,7 @@ gpu_tuned_verify_toolkit() {
 # different toolkit is listed as a warning (they are shadowed while $CUDA_HOME/bin is first, but a script that resets PATH
 # would pick one up); GPU_TUNED_STRICT_TOOLKIT_PATH=1 makes that a failure too. With such a warning it also prints where the
 # /usr/local/cuda (update-alternatives) link points when that is a different toolkit, as information only.
-# Python since 2026-12-14: tuned_common.shell_commands (check-toolkit-path, on ToolkitSpec.check_path); the text above is
+# Python since 2026-12-14: tuned_common.shell_commands (check-toolkit-path, on ToolkitSpec.path_gate); the text above is
 # its specification. The nvcc this shell resolves (`command -v`, so its hash table counts) and the values go in as
 # arguments.
 gpu_tuned_check_toolkit_path() {

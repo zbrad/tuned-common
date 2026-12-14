@@ -8,8 +8,8 @@ freeze` prints FAKE_FREEZE and exits FAKE_FREEZE_RC. tests/test_common.sh holds 
 specification, run against a real venv.
 """
 
-from os import uname
 from pathlib import Path
+from platform import machine
 from sys import executable
 
 from pytest import CaptureFixture, MonkeyPatch, fixture
@@ -247,7 +247,7 @@ def test_freeze_keeps_pins_drops_pip_and_setuptools_sorted(
     assert text.splitlines() == [
         "# Locked by gpu_tuned_freeze_requirements from the build venv that passed, "
         "for req.txt.",
-        f"# Python 3.14.10, {uname().machine}.",
+        f"# Python 3.14.10, {machine()}.",
         "# Regenerate: build once with GPU_TUNED_UNLOCKED=1, run "
         "gpu_tuned_freeze_requirements, review the diff.",
         "Jinja2==3.1.6",

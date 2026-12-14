@@ -11,6 +11,7 @@ gpu_tuned_verify_toolkit checks nvcc and NCCL through verify_install() (verify-t
 import logging
 import os
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import run
@@ -165,7 +166,7 @@ class ToolkitSpec:
 
         nvcc is <cuda_home>/bin/nvcc and executable, its first "release X.Y" is the
         declared one, and (nccl_version set and not "none") dpkg's libnccl2 is that
-        version. The PATH gate (gpu_tuned_check_toolkit_path) is check_path(), given
+        version. The PATH gate (gpu_tuned_check_toolkit_path) is path_gate(), given
         the nvcc the calling shell resolves.
 
         Returns:
@@ -210,8 +211,24 @@ class ToolkitSpec:
             ok += f", libnccl2 {nccl}"
         return ok, warnings
 
+    def check_path(self, path: str) -> None:
+        """Require the first nvcc on <path> to be this toolkit's (gpu_tuned_check_toolkit_path).
+
+        Raises:
+            ValueError: no nvcc on <path>, or the first one is another toolkit's.
+        """
+        first = shutil.which("nvcc", path=path)
+        if first is None:
+            raise ValueError(
+                f"no nvcc on PATH; expected {self.cuda_home / 'bin'} first"
+            )
+        if not Path(first).resolve().is_relative_to(self.cuda_home.resolve()):
+            raise ValueError(
+                f"the first nvcc on PATH is {first}, not under {self.cuda_home}"
+            )
+
     @staticmethod
-    def check_path(
+    def path_gate(
         cuda_home: str,
         first: str,
         path: str,
@@ -219,6 +236,9 @@ class ToolkitSpec:
         alternatives: str = "/usr/local/cuda",
     ) -> tuple[int, list[str]]:
         """The PATH gate (gpu_tuned_check_toolkit_path): rc and stderr lines, as bash.
+
+        check_path() is the older, shorter check that Python drivers (llama.cpp's
+        tuned/build.py and full_test.py) call; it is kept as it was.
 
         <first> is the nvcc the calling shell resolves (`command -v nvcc`, "" for
         none), <path> its PATH. rc 1 when there is no nvcc, or the first one is not
