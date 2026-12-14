@@ -2117,14 +2117,17 @@ gpu_tuned_check_pytest() {
 # (gpu_tuned_verify_venv), activates it in the calling shell, upgrades pip, and puts the current setuptools in
 # (gpu_tuned_install_setuptools), so setuptools is never missing or old for anything the build installs afterwards. A
 # build still ends its own pip section with gpu_tuned_install_setuptools (C8): a later `pip install -r` can pull it back down.
+# The venv is made by the resolver's Python (_gpu_tuned_py_bin, at least _GPU_TUNED_PY_MIN), and a reused venv whose
+# python is older than that is refused before activation.
 gpu_tuned_setup_build_venv() {
     local venv_dir="${1:?usage: gpu_tuned_setup_build_venv <venv-dir> <repo-root>}" repo_root="${2:?usage: gpu_tuned_setup_build_venv <venv-dir> <repo-root>}"
     local py
-    py="$(_gpu_tuned_py_bin gpu_tuned_setup_build_venv)" || return 1
     if [[ "${GPU_TUNED_CLEAN_VENV:-}" == "1" && -d "${venv_dir}" ]]; then
         echo "GPU_TUNED_CLEAN_VENV=1: removing ${venv_dir} for a clean rebuild"
         rm -rf "${venv_dir}"
     fi
+    # Resolved after the clean: with the venv on PATH, the python3 before it was the one just removed.
+    py="$(_gpu_tuned_py_bin gpu_tuned_setup_build_venv)" || return 1
     if [[ -d "${venv_dir}" ]]; then
         # Reusing the venv is the default: the install is slow. Verify it was not copied from another checkout.
         gpu_tuned_verify_venv "${venv_dir}" "${repo_root}" || return 1

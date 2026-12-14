@@ -41,6 +41,11 @@ touch "${V1}/MARKER"
 out="$(in_subshell bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; GPU_TUNED_CLEAN_VENV=1 gpu_tuned_setup_build_venv "$2" "$3"' _ "${HERE}/../tuned-common.sh" "${V1}" "${W}/repo1")"; rc=$?
 [[ ${rc} -eq 0 && ! -e "${V1}/MARKER" && "${out}" == *"removing ${V1}"* ]] && ok "GPU_TUNED_CLEAN_VENV=1 rebuilds the venv" || bad "clean venv (rc=${rc})" "${out}"
 
+# 4b. GPU_TUNED_CLEAN_VENV=1 while that venv is first on PATH (activated, and its python3 already run): the venv is
+# made by the next Python on PATH, not by the one just removed
+out="$(in_subshell env PATH="${V1}/bin:${PATH}" bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; python3 -c pass; GPU_TUNED_CLEAN_VENV=1 gpu_tuned_setup_build_venv "$2" "$3"' _ "${HERE}/../tuned-common.sh" "${V1}" "${W}/repo1")"; rc=$?
+[[ ${rc} -eq 0 && -x "${V1}/bin/python" ]] && ok "GPU_TUNED_CLEAN_VENV=1 works with the venv first on PATH" || bad "clean venv while on PATH (rc=${rc})" "${out}"
+
 # 5. a venv copied from another path is refused (pip's shebang points elsewhere)
 cp -a "${V1}" "${W}/copied" 2>/dev/null
 out="$(in_subshell bash -c 'GPU_TUNED_NO_ERR_TRAP=1 source "$1"; gpu_tuned_setup_build_venv "$2" "$3"' _ "${HERE}/../tuned-common.sh" "${W}/copied" "${W}/repo1")"; rc=$?
