@@ -206,37 +206,12 @@ gpu_tuned_verify_toolkit() {
 # different toolkit is listed as a warning (they are shadowed while $CUDA_HOME/bin is first, but a script that resets PATH
 # would pick one up); GPU_TUNED_STRICT_TOOLKIT_PATH=1 makes that a failure too. With such a warning it also prints where the
 # /usr/local/cuda (update-alternatives) link points when that is a different toolkit, as information only.
+# Python since 2026-12-14: tuned_common.shell_commands (check-toolkit-path, on ToolkitSpec.check_path); the text above is
+# its specification. The nvcc this shell resolves (`command -v`, so its hash table counts) and the values go in as
+# arguments.
 gpu_tuned_check_toolkit_path() {
-    local home first dir real extra=() rc=0 alt
-    home="$(readlink -f "${CUDA_HOME:-/nonexistent}")" || return 1
-    first="$(command -v nvcc 2>/dev/null || true)"
-    if [[ -z "${first}" ]]; then
-        echo "ERROR: gpu_tuned_check_toolkit_path: no nvcc on PATH; expected ${CUDA_HOME}/bin first." >&2
-        return 1
-    fi
-    real="$(readlink -f "${first}")"
-    if [[ "${real}" != "${home}"/* ]]; then
-        echo "ERROR: gpu_tuned_check_toolkit_path: the first nvcc on PATH is ${first} (${real}), not under CUDA_HOME ${CUDA_HOME}." >&2
-        return 1
-    fi
-    local IFS=:
-    for dir in ${PATH}; do
-        [[ -n "${dir}" && -x "${dir}/nvcc" ]] || continue
-        real="$(readlink -f "${dir}/nvcc")"
-        [[ "${real}" == "${home}"/* ]] || extra+=("${dir} -> ${real}")
-    done
-    unset IFS
-    if [[ ${#extra[@]} -gt 0 ]]; then
-        printf 'WARNING: gpu_tuned_check_toolkit_path: PATH also holds an nvcc from another toolkit (shadowed by %s/bin): %s\n' \
-            "${CUDA_HOME}" "${extra[*]}" >&2
-        [[ "${GPU_TUNED_STRICT_TOOLKIT_PATH:-}" == 1 ]] && rc=1
-    fi
-    if [[ ${#extra[@]} -gt 0 ]]; then
-        alt="$(readlink -f /usr/local/cuda 2>/dev/null || true)"
-        [[ -z "${alt}" || "${alt}" == "${home}" ]] \
-            || echo "note: /usr/local/cuda (update-alternatives) points at ${alt}; this build uses ${CUDA_HOME}." >&2
-    fi
-    return "${rc}"
+    _gpu_tuned_py check-toolkit-path "${CUDA_HOME:-}" "$(command -v nvcc 2>/dev/null || true)" "${PATH}" \
+        "${GPU_TUNED_STRICT_TOOLKIT_PATH:-}"
 }
 
 # gpu_tuned_assert_versioned_runpath <so>... -- fail if a library's RUNPATH/RPATH points through the unversioned

@@ -11,7 +11,6 @@ gpu_tuned_verify_toolkit checks nvcc and NCCL through verify_install() (verify-t
 import logging
 import os
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import run
@@ -22,6 +21,7 @@ from re import search
 from shutil import which
 
 from tuned_common.env_file import EnvFile
+from tuned_common.loader_check import LoaderCheck
 
 logger = logging.getLogger(__name__)
 
@@ -165,8 +165,8 @@ class ToolkitSpec:
 
         nvcc is <cuda_home>/bin/nvcc and executable, its first "release X.Y" is the
         declared one, and (nccl_version set and not "none") dpkg's libnccl2 is that
-        version. The PATH gate (gpu_tuned_check_toolkit_path) is not here: it stays in
-        bash, which knows what the shell resolves.
+        version. The PATH gate (gpu_tuned_check_toolkit_path) is check_path(), given
+        the nvcc the calling shell resolves.
 
         Returns:
             (the OK line, warnings): a missing dpkg-query is a warning, not a failure.
@@ -210,18 +210,54 @@ class ToolkitSpec:
             ok += f", libnccl2 {nccl}"
         return ok, warnings
 
-    def check_path(self, path: str) -> None:
-        """Require the first nvcc on <path> to be this toolkit's (gpu_tuned_check_toolkit_path).
+    @staticmethod
+    def check_path(
+        cuda_home: str,
+        first: str,
+        path: str,
+        strict: bool,
+        alternatives: str = "/usr/local/cuda",
+    ) -> tuple[int, list[str]]:
+        """The PATH gate (gpu_tuned_check_toolkit_path): rc and stderr lines, as bash.
 
-        Raises:
-            ValueError: no nvcc on <path>, or the first one is another toolkit's.
+        <first> is the nvcc the calling shell resolves (`command -v nvcc`, "" for
+        none), <path> its PATH. rc 1 when there is no nvcc, or the first one is not
+        under the resolved <cuda_home> (an empty or unset one reads as /nonexistent);
+        rc 1 silently when that cannot be resolved, as `readlink -f ... || return 1`.
+        Every PATH directory with an executable nvcc of another toolkit is one
+        warning line, a failure when <strict>; then, as information, where
+        <alternatives> points when it is another toolkit.
         """
-        first = shutil.which("nvcc", path=path)
-        if first is None:
-            raise ValueError(
-                f"no nvcc on PATH; expected {self.cuda_home / 'bin'} first"
+        fn = "gpu_tuned_check_toolkit_path"
+        home = LoaderCheck.readlink_f(cuda_home or "/nonexistent")
+        if not home:
+            return 1, []
+        if not first:
+            return 1, [f"ERROR: {fn}: no nvcc on PATH; expected {cuda_home}/bin first."]
+        real = LoaderCheck.readlink_f(first)
+        if not real.startswith(f"{home}/"):
+            return 1, [
+                f"ERROR: {fn}: the first nvcc on PATH is {first} ({real}), not under "
+                f"CUDA_HOME {cuda_home}."
+            ]
+        extra = []
+        for directory in path.split(":"):
+            nvcc = f"{directory}/nvcc"
+            if not directory or not access(nvcc, X_OK):
+                continue
+            real = LoaderCheck.readlink_f(nvcc)
+            if not real.startswith(f"{home}/"):
+                extra.append(f"{directory} -> {real}")
+        if not extra:
+            return 0, []
+        lines = [
+            f"WARNING: {fn}: PATH also holds an nvcc from another toolkit (shadowed "
+            f"by {cuda_home}/bin): {' '.join(extra)}"
+        ]
+        alt = LoaderCheck.readlink_f(alternatives)
+        if alt and alt != home:
+            lines.append(
+                f"note: {alternatives} (update-alternatives) points at {alt}; this "
+                f"build uses {cuda_home}."
             )
-        if not Path(first).resolve().is_relative_to(self.cuda_home.resolve()):
-            raise ValueError(
-                f"the first nvcc on PATH is {first}, not under {self.cuda_home}"
-            )
+        return (1 if strict else 0), lines

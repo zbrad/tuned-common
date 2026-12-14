@@ -194,6 +194,12 @@ class ShellCommands:
             "toolkit-list": ("gpu_tuned_load_toolkit", 1, 1, self.toolkit_list),
             "toolkit-env": ("gpu_tuned_load_toolkit", 3, 3, self.toolkit_env),
             "verify-toolkit": ("gpu_tuned_verify_toolkit", 5, 5, self.verify_toolkit),
+            "check-toolkit-path": (
+                "gpu_tuned_check_toolkit_path",
+                4,
+                4,
+                self.check_toolkit_path,
+            ),
             "jobs": ("gpu_tuned_jobs", 0, 0, self.jobs),
             "assert-platform": (
                 "gpu_tuned_assert_platform",
@@ -560,6 +566,12 @@ class ShellCommands:
             raise _Refused(str(error), end="") from None
         self._say([(ERR, f"WARNING: gpu_tuned_verify_toolkit: {w}") for w in warnings])
         self._print(ok)
+
+    def check_toolkit_path(self, args: list[str]) -> None:
+        """The PATH gate: <cuda-home> <first-nvcc> <path> <strict>, all from the shell."""
+        cuda_home, first, path, strict = args
+        rc, lines = ToolkitSpec.check_path(cuda_home, first, path, strict == "1")
+        self._checked(rc, [(False, line) for line in lines])
 
     def jobs(self, args: list[str]) -> None:
         """The default parallel job count (BuildJobs.default, nproc as GNU counts)."""
