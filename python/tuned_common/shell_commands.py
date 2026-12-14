@@ -143,6 +143,7 @@ from tuned_common.release_gates import ReleaseGates
 from tuned_common.release_publish import ReleasePublish
 from tuned_common.release_repo import ReleaseRepo
 from tuned_common.pip_audit_report import NOTHING_PINNED, PipAuditReport
+from tuned_common.pip_requirements import PipRequirements
 from tuned_common.env_file import EnvFile
 from tuned_common.release_label import ReleaseLabel
 from tuned_common.sha256_sidecar import Sha256Sidecar
@@ -286,6 +287,7 @@ class ShellCommands:
                 self.verify_json_fields,
             ),
             "audit-deps": ("gpu_tuned_audit_deps", 4, _ANY, self.audit_deps),
+            "check-pytest": ("gpu_tuned_check_pytest", 2, 2, self.check_pytest),
             "audit-freeze-reqs": (
                 "gpu_tuned_audit_venv",
                 1,
@@ -769,6 +771,11 @@ class ShellCommands:
         if rc:
             raise _Refused("", rc=rc)
 
+    def check_pytest(self, args: list[str]) -> None:
+        """<python>'s pytest satisfies <spec> (GPU_TUNED_PYTEST_SPEC, as an argument)."""
+        if not self._pip_requirements(*args).check_pytest():
+            raise _Refused("")
+
     def audit_freeze_reqs(self, args: list[str]) -> None:
         """A venv's pip freeze as requirements (stdout) and notes (stderr)."""
         try:
@@ -1024,6 +1031,19 @@ class ShellCommands:
             lambda on_stdout, text: self._say([(OUT if on_stdout else ERR, text)]),
             pwd,
         )
+
+    def _pip_requirements(self, python: str, pytest_spec: str) -> PipRequirements:
+        """A PipRequirements whose lines go to this command's streams, flushed.
+
+        stdout is flushed before each line so that what a child prints on the
+        inherited streams stays in order with ours.
+        """
+
+        def say(on_stdout: bool, text: str) -> None:
+            self._say([(OUT if on_stdout else ERR, text)])
+
+        self._stdout.flush()
+        return PipRequirements(python, pytest_spec, say)
 
     def _verdict(self, passed: bool, lines: list[tuple[bool, str]]) -> None:
         """Print (on_stdout, text) lines in order; rc 1 unless <passed>."""

@@ -2103,13 +2103,11 @@ gpu_tuned_spec_allows() {
 
 # gpu_tuned_check_pytest <python> -- the pytest that <python> imports satisfies GPU_TUNED_PYTEST_SPEC. Call it after the
 # test dependencies are installed and before any test runs; prints the version so the log records it. No pytest is an error.
+# Python since 2026-12-14: tuned_common.shell_commands (check-pytest, on PipRequirements); the text above is its
+# specification, and the spec check is still spec_check.py run by <python>.
 gpu_tuned_check_pytest() {
-    local py="${1:?usage: gpu_tuned_check_pytest <python>}" have
-    have="$("${py}" -c 'from importlib.metadata import version; print(version("pytest"))' 2>/dev/null)" \
-        || { echo "ERROR: ${py} has no pytest installed (wanted ${GPU_TUNED_PYTEST_SPEC})." >&2; return 1; }
-    gpu_tuned_spec_allows "${py}" "${GPU_TUNED_PYTEST_SPEC}" "${have}" \
-        || { echo "ERROR: ${py} has pytest ${have}, outside ${GPU_TUNED_PYTEST_SPEC} (GPU_TUNED_PYTEST_SPEC)." >&2; return 1; }
-    echo "pytest ${have} (${GPU_TUNED_PYTEST_SPEC})"
+    local py="${1:?usage: gpu_tuned_check_pytest <python>}"
+    _gpu_tuned_py check-pytest "${py}" "${GPU_TUNED_PYTEST_SPEC}"
 }
 
 # gpu_tuned_setup_build_venv <venv-dir> <repo-root> -- the one way a build.sh gets its Python build venv (C9). It honours
