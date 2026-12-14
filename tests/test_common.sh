@@ -547,6 +547,13 @@ if [[ -x /usr/bin/python3.12 && -x /usr/bin/python3.14 ]]; then
     check "py bridge: no python on PATH at all fails loudly" 1 "Python 3\\.14\\.0 or newer is required.*found: none\\.$" "-" \
       "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}/none'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
     check "py bridge: the shipped minimum is 3.14.10" 0 "-" "^3\\.14\\.10$" "${pre}; echo \"\${_GPU_TUNED_PY_MIN}\""
+    mkdir "${pyb}/stub"; printf '#!/bin/sh\nexit 0\n' > "${pyb}/stub/python3"; chmod +x "${pyb}/stub/python3"
+    for t in dirname mktemp; do ln -s "$(command -v "${t}")" "${pyb}/stub/${t}"; done
+    check "py bridge: a python3 that exits 0 without running is passed over" 0 "-" "^20261010$" \
+      "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}/stub:${pyb}'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
+    check "py bridge: only a python3 that exits 0 without running fails loudly" 1 \
+      "Python 3\\.14\\.0 or newer is required.*found: ${pyb}/stub/python3 \\(does not run\\)\\.$" "-" \
+      "${pre}; _GPU_TUNED_PY_MIN=3.14.0; PATH='${pyb}/stub'; gpu_tuned_date_label '0.7.0+gb10.cu134.20261010'"
     rm -rf "${pyb}"
 else
     skip "py bridge interpreter choice" "needs /usr/bin/python3.12 and /usr/bin/python3.14"

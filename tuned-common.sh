@@ -1126,10 +1126,12 @@ _gpu_tuned_py_script() {
 # for now). Older Pythons get no fallback.
 _GPU_TUNED_PY_MIN="3.14.10"
 
-# _gpu_tuned_py_ok <python> -- true when <python> runs and is at least _GPU_TUNED_PY_MIN.
+# _gpu_tuned_py_ok <python> -- true when <python> runs and is at least _GPU_TUNED_PY_MIN. It must print the token
+# "tuned-py-ok", not just exit 0: a stub python3 that exits 0 without running anything (a fake in a test venv, a broken
+# shim) would otherwise be taken as the bridge, and every delegated gate would pass silently through it.
 _gpu_tuned_py_ok() {
-    "${1}" -I -c 'import sys; sys.exit(sys.version_info[:3] < tuple(map(int, sys.argv[1].split("."))))' \
-        "${_GPU_TUNED_PY_MIN}" 2>/dev/null
+    [[ "$("${1}" -I -c 'import sys; print("tuned-py-ok" if sys.version_info[:3] >= tuple(map(int, sys.argv[1].split("."))) else "old")' \
+        "${_GPU_TUNED_PY_MIN}" 2>/dev/null)" == "tuned-py-ok" ]]
 }
 
 # _gpu_tuned_py_bin <caller> -- prints the first of python3, python3.15, python3.14 on PATH that is at least
@@ -1137,14 +1139,14 @@ _gpu_tuned_py_ok() {
 # alone is not enough. _gpu_tuned_py keeps the answer in _GPU_TUNED_PY_BIN for the rest of the shell; the functions
 # that make a venv (smoke, audit, build venv) ask it again each time, so a removed venv is never reused.
 _gpu_tuned_py_bin() {
-    local cand path found=""
+    local cand path ver found=""
     for cand in python3 python3.15 python3.14; do
         path="$(command -v "${cand}")" || continue
         if _gpu_tuned_py_ok "${path}"; then
             printf '%s\n' "${path}"; return 0
         fi
-        found+=" ${path} $("${path}" -I -c 'import platform; print(platform.python_version())' 2>/dev/null \
-            || echo "(does not run)")"
+        ver="$("${path}" -I -c 'import platform; print(platform.python_version())' 2>/dev/null)" || ver=""
+        found+=" ${path} ${ver:-(does not run)}"
     done
     echo "ERROR: ${1}: Python ${_GPU_TUNED_PY_MIN} or newer is required as python3, python3.15 or python3.14 on PATH;" \
         "found:${found:- none}." >&2
