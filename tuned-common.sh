@@ -1977,21 +1977,17 @@ gpu_tuned_install_setuptools() {
 # (python3, pip, and cmake, ninja, swig when installed in it) must be the one the shell resolves, i.e. the venv's bin comes
 # first. A host or another project's venv ahead of it (an inherited PATH, a stale hash) would build with the wrong cmake or
 # python while the log looks right. Names each offender and fails (rc 1); with no venv active it does nothing (H11).
+# Python since 2026-12-14: tuned_common.shell_commands (check-venv-resolution, on VenvCheck.resolution); the text above
+# is its specification. What the shell resolves stays here: `hash -r` (it clears this shell's table) and each tool's
+# `command -v`, passed in as <tool>=<path>; with no venv active nothing runs, as before.
 gpu_tuned_check_venv_resolution() {
-    local venv="${VIRTUAL_ENV:-}" tool want got bad=0
-    [[ -n "${venv}" ]] || return 0
+    local tool resolved=()
+    [[ -n "${VIRTUAL_ENV:-}" ]] || return 0
     hash -r 2>/dev/null || true
     for tool in python3 pip cmake ninja swig; do
-        want="${venv}/bin/${tool}"
-        [[ -e "${want}" ]] || continue
-        got="$(command -v "${tool}" || true)"
-        if [[ "${got}" != "${want}" ]]; then
-            echo "ERROR: ${tool} resolves to ${got:-nothing}, not the build venv's ${want}." >&2
-            bad=1
-        fi
+        resolved+=("${tool}=$(command -v "${tool}" || true)")
     done
-    [[ "${bad}" -eq 0 ]] || { echo "  The build venv's bin must come first on PATH (is another venv or a host tool ahead of it?)." >&2; return 1; }
-    echo "build venv tools resolve to ${venv}/bin"
+    _gpu_tuned_py check-venv-resolution "${VIRTUAL_ENV}" "${resolved[@]}"
 }
 
 # gpu_tuned_freeze_requirements <requirements-file> -- write <requirements-file minus .txt>.lock from the ACTIVE build venv:

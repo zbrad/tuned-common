@@ -238,3 +238,51 @@ def test_setuptools_minimum_without_python_is_refused(tmp_path: Path) -> None:
             "minimum cannot be checked.",
         )
     ]
+
+
+def test_resolution_without_venv_says_nothing() -> None:
+    """No active venv: rc 0 and no lines, whatever the shell resolved."""
+    assert VenvCheck.resolution("", ["cmake=/usr/bin/cmake"]) == (0, [])
+
+
+def test_resolution_venv_tools_first_passes(tmp_path: Path) -> None:
+    """Every tool the venv has resolves into it: one stdout line."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "cmake").write_text("")
+    venv = str(tmp_path)
+    resolved = [f"cmake={venv}/bin/cmake", "ninja=/usr/bin/ninja"]
+    assert VenvCheck.resolution(venv, resolved) == (
+        0,
+        [(OUT, f"build venv tools resolve to {venv}/bin")],
+    )
+
+
+def test_resolution_host_tool_ahead_is_named_and_refused(tmp_path: Path) -> None:
+    """A venv tool resolved elsewhere, another not at all: an error each, then the hint."""
+    (tmp_path / "bin").mkdir()
+    for tool in ("cmake", "pip"):
+        (tmp_path / "bin" / tool).write_text("")
+    venv = str(tmp_path)
+    rc, lines = VenvCheck.resolution(venv, ["pip=", "cmake=/usr/bin/cmake"])
+    assert rc == 1
+    assert lines == [
+        (ERR, f"ERROR: pip resolves to nothing, not the build venv's {venv}/bin/pip."),
+        (
+            ERR,
+            f"ERROR: cmake resolves to /usr/bin/cmake, not the build venv's "
+            f"{venv}/bin/cmake.",
+        ),
+        (
+            ERR,
+            "  The build venv's bin must come first on PATH (is another venv or a "
+            "host tool ahead of it?).",
+        ),
+    ]
+
+
+def test_resolution_broken_link_in_venv_is_not_checked(tmp_path: Path) -> None:
+    """A dangling bin/<tool> link does not exist (test -e), so it is skipped."""
+    (tmp_path / "bin").mkdir()
+    symlink(tmp_path / "nowhere", tmp_path / "bin" / "ninja")
+    rc, _ = VenvCheck.resolution(str(tmp_path), ["ninja=/usr/bin/ninja"])
+    assert rc == 0

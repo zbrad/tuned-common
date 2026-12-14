@@ -9,7 +9,10 @@ tuned-common.sh (2026-12-12). The checks and the wording are the bash functions'
 - pinned: each package's installed version, warning when a tuned build's tag is missing;
 - stray: warn about packages that should not be installed at all;
 - setuptools_minimum: the venv's own setuptools is at least the minimum, compared by
-  `sort -V -C` as bash compared it (gpu_tuned_check_venv_setuptools, 2026-12-14).
+  `sort -V -C` as bash compared it (gpu_tuned_check_venv_setuptools, 2026-12-14);
+- resolution: each tool the active venv provides is the one the shell resolves
+  (gpu_tuned_check_venv_resolution, 2026-12-14; the shell's `command -v` answers are
+  passed in, since only the shell knows them).
 
 Lines come back as (stream, text) pairs, in order, so the caller can keep stdout and
 stderr interleaved as bash printed them. Paths are compared as given, not resolved.
@@ -22,6 +25,7 @@ text with undecodable bytes replaced.
 from glob import escape, glob
 from logging import getLogger
 from os import X_OK, access, scandir
+from os.path import exists
 from pathlib import Path
 from subprocess import DEVNULL, PIPE
 from subprocess import run as run_process
@@ -155,6 +159,36 @@ class VenvCheck:
                 )
             ]
         return 0, [(OUT, f"build venv setuptools {have} (minimum {minimum})")]
+
+    @staticmethod
+    def resolution(venv: str, resolved: list[str]) -> tuple[int, Lines]:
+        """H11: each <tool>=<path> the shell resolved is <venv>/bin/<tool>.
+
+        Only tools the venv has (bin/<tool> exists, following links, as test -e) are
+        checked; each other one is an error line, then one hint line, rc 1. No venv
+        (<venv> empty) is rc 0 with nothing printed.
+        """
+        if not venv:
+            return 0, []
+        lines: Lines = []
+        for pair in resolved:
+            tool, got = pair.split("=", 1)
+            want = f"{venv}/bin/{tool}"
+            if exists(want) and got != want:
+                lines.append(
+                    (
+                        ERR,
+                        f"ERROR: {tool} resolves to {got or 'nothing'}, not the build "
+                        f"venv's {want}.",
+                    )
+                )
+        if lines:
+            hint = (
+                "  The build venv's bin must come first on PATH (is another venv or a "
+                "host tool ahead of it?)."
+            )
+            return 1, [*lines, (ERR, hint)]
+        return 0, [(OUT, f"build venv tools resolve to {venv}/bin")]
 
     @staticmethod
     def installed_version(pip: list[str], package: str) -> str:

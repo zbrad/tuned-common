@@ -78,6 +78,8 @@ Commands (the bash function each serves):
     verify-venv <venv-dir> <repo-root>       gpu_tuned_verify_venv
     audit-pinned <pip-cmd> [<pkg>=<tag>...]  gpu_tuned_audit_pinned
     audit-stray <pip-cmd> [<pkg>...]         gpu_tuned_audit_stray
+    check-venv-resolution <virtual-env> [<tool>=<resolved>...]
+                                             gpu_tuned_check_venv_resolution
     check-venv-setuptools <venv-dir> <minimum>
                                              gpu_tuned_check_venv_setuptools
     native-tag-fields <tag>                  gpu_tuned_native_tag_fields
@@ -339,6 +341,12 @@ class ShellCommands:
             "verify-venv": ("gpu_tuned_verify_venv", 2, 2, self.verify_venv),
             "audit-pinned": ("gpu_tuned_audit_pinned", 1, _ANY, self.audit_pinned),
             "audit-stray": ("gpu_tuned_audit_stray", 1, _ANY, self.audit_stray),
+            "check-venv-resolution": (
+                "gpu_tuned_check_venv_resolution",
+                1,
+                _ANY,
+                self.check_venv_resolution,
+            ),
             "check-venv-setuptools": (
                 "gpu_tuned_check_venv_setuptools",
                 2,
@@ -875,6 +883,13 @@ class ShellCommands:
     def audit_pinned(self, args: list[str]) -> None:
         """Each package's installed version; a missing tuned tag is a warning."""
         self._say(VenvCheck.pinned(args[0], args[1:]))
+
+    def check_venv_resolution(self, args: list[str]) -> None:
+        """<virtual-env> [<tool>=<resolved>...]: the venv's tools come first (H11)."""
+        rc, lines = VenvCheck.resolution(args[0], args[1:])
+        self._say(lines)
+        if rc:
+            raise _Refused("", rc=rc)
 
     def check_venv_setuptools(self, args: list[str]) -> None:
         """<venv-dir> <minimum>: the venv's setuptools is at least the minimum (H10)."""
