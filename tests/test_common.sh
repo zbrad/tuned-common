@@ -1177,8 +1177,9 @@ rm -rf "${fk}"
 au="$(mktemp -d)"; mkdir -p "${au}/bin" "${au}/nopy"
 cat > "${au}/bin/python3" <<'SHIM'
 #!/bin/bash
-# venv: DIR/bin/python is this script, DIR/bin/pip-audit runs ${FAKE_AUDIT}; pip install: records its args, writes
-# ${FAKE_REPORT} to --report, says something on stderr; anything else (the bridge's version probe) fails.
+# The bridge's python3, so the venv it makes is this one's (2026-12-14). venv: DIR/bin/python is this script,
+# DIR/bin/pip-audit runs ${FAKE_AUDIT}; pip install: records its args, writes ${FAKE_REPORT} to --report, says
+# something on stderr; anything else (the bridge itself, its version probe) runs python3.14 as this script.
 if [[ "${1:-} ${2:-}" == "-m venv" ]]; then
     [[ "${FAKE_MODE:-}" != venvfail ]] || { echo "venv: cannot" >&2; exit 1; }
     mkdir -p "$3/bin"; cp "$0" "$3/bin/python"
@@ -1188,10 +1189,10 @@ if [[ "${1:-} ${2:-} ${3:-}" == "-m pip install" ]]; then
     echo "$*" >> "${FAKE_LOG:-/dev/null}"; echo "pip: resolving" >&2
     prev=""; for a in "$@"; do [[ "${prev}" == --report ]] && cat "${FAKE_REPORT}" > "${a}"; prev="${a}"; done; exit 0
 fi
-exit 1
+exec -a "$0" python3.14 "$@"
 SHIM
 chmod +x "${au}/bin/python3"
-for t in bash mktemp date basename dirname tee grep rm sed cat python3.14 env; do ln -sf "$(command -v "${t}")" "${au}/nopy/${t}"; done
+for t in bash mktemp date basename dirname tee grep rm sed cat env; do ln -sf "$(command -v "${t}")" "${au}/nopy/${t}"; done
 : > "${au}/w-1.0-py3-none-any.whl"; : > "${au}/allow.txt"
 printf '{"install": [{"metadata": {"name": "w", "version": "1.0"}}]}\n' > "${au}/nodeps.json"
 printf '{"install": [{"metadata": {"name": "w", "version": "1.0"}}, {"metadata": {"name": "Jinja2", "version": "3.1.6"}}]}\n' > "${au}/deps.json"
@@ -1217,7 +1218,7 @@ check "audit_deps: a clean pip-audit result passes" 0 "-" "^RESULT: no vulnerabl
 rm -f "${au}/pip.log"
 check "audit_deps: extra arguments go to the resolving pip install, before the wheel" 0 "-" "report\\.json --find-links /x .*/w-1\\.0-py3-none-any\\.whl$" \
   "$(ad "FAKE_REPORT='${au}/nodeps.json'" "--find-links /x") >/dev/null; tail -1 '${au}/pip.log'"
-check "audit_deps: no python3 on PATH is refused" 1 "^ERROR: python3 is needed for the dependency audit\\.$" "-" \
+check "audit_deps: no Python 3.14.10+ on PATH is refused" 1 "^ERROR: gpu_tuned_audit_deps: Python 3\\.14\\.10 or newer is required" "-" \
   "${pre}; PATH='${au}/nopy' gpu_tuned_audit_deps '${au}/w-1.0-py3-none-any.whl' '${au}/log2.txt' || exit \$?"
 rm -rf "${au}"
 # --- verify_jit_cache (flashinfer full_test's jit-cache gate, phase 3 E4): a cuobjdump shim keyed by each file's first line ---

@@ -1,6 +1,7 @@
 """Tests for tuned_common.dependency_audit.DependencyAudit.
 
-python3 is a fake on PATH: `-m venv DIR` makes DIR/bin/python (the fake again) and
+The running Python is a fake (dependency_audit.executable): `-m venv DIR` makes
+DIR/bin/python (the fake again) and
 DIR/bin/pip-audit (prints the file FAKE_AUDIT names, or nothing), and `-m pip install`
 writes the file FAKE_REPORT names to --report. tests/test_audit_deps.sh runs the real
 audit against PyPI; tests/test_common.sh holds the bash specification.
@@ -14,6 +15,7 @@ from sys import executable
 
 from pytest import MonkeyPatch, fixture
 
+from tuned_common import dependency_audit
 from tuned_common.dependency_audit import DependencyAudit
 
 _PYTHON3 = """
@@ -46,13 +48,13 @@ sys.exit(1)
 
 @fixture
 def fake(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
-    """The fake python3 first on PATH; returns the scratch directory."""
+    """The fake as the running Python; returns the scratch directory."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     script = bin_dir / "python3"
     script.write_text(f"#!{executable}\n{_PYTHON3}")
     script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{environ['PATH']}")
+    monkeypatch.setattr(dependency_audit, "executable", str(script))
     for name in ("FAKE_MODE", "FAKE_AUDIT", "FAKE_REPORT"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path
@@ -141,11 +143,16 @@ def test_run_bad_report_names_the_reason(fake: Path, monkeypatch: MonkeyPatch) -
     )
 
 
-def test_run_without_python3_goes_to_stderr(
-    tmp_path: Path, monkeypatch: MonkeyPatch
+def test_run_venv_uses_the_running_python_not_path_python3(
+    fake: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """No python3 on PATH: refused on stderr, and no log is written."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    rc, out, err, log = _audit(tmp_path)
-    assert (rc, out, log) == (1, "", "")
-    assert err == "ERROR: python3 is needed for the dependency audit.\n"
+    """A python3 first on PATH that does not run (or is 3.12) is never used."""
+    broken = fake / "oldbin"
+    broken.mkdir()
+    (broken / "python3").write_text("#!/bin/sh\nexit 1\n")
+    (broken / "python3").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{broken}:{environ['PATH']}")
+    monkeypatch.setenv("FAKE_REPORT", _report(fake / "r.json", []))
+    rc, out, err, _ = _audit(fake)
+    assert (rc, err) == (0, "")
+    assert out.splitlines()[-1] == "RESULT: no vulnerable package has a fix available"
