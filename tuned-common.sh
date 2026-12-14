@@ -2085,14 +2085,11 @@ gpu_tuned_setup_build_venv() {
 # gpu_tuned_check_venv_setuptools <venv-dir> -- the package-time gate (H10): the build venv's setuptools is at least
 # GPU_TUNED_SETUPTOOLS_MIN. Reads the venv's own python, not PATH. A reused venv that predates the minimum, or one that
 # was never set up by gpu_tuned_setup_build_venv, fails here instead of shipping a wheel built on it.
+# Python since 2026-12-14: tuned_common.shell_commands (check-venv-setuptools, on VenvCheck.setuptools_minimum); the
+# text above is its specification, and the order is still `sort -V -C`.
 gpu_tuned_check_venv_setuptools() {
-    local venv_dir="${1:?usage: gpu_tuned_check_venv_setuptools <venv-dir>}" have
-    [[ -x "${venv_dir}/bin/python" ]] || { echo "ERROR: no build venv python at ${venv_dir}/bin/python; the setuptools minimum cannot be checked." >&2; return 1; }
-    have="$("${venv_dir}/bin/python" -c 'import setuptools; print(setuptools.__version__)' 2>/dev/null)" \
-        || { echo "ERROR: the build venv ${venv_dir} has no importable setuptools." >&2; return 1; }
-    printf '%s\n%s\n' "${GPU_TUNED_SETUPTOOLS_MIN}" "${have}" | sort -V -C \
-        || { echo "ERROR: the build venv ${venv_dir} has setuptools ${have}, older than the minimum ${GPU_TUNED_SETUPTOOLS_MIN} (rebuild with GPU_TUNED_CLEAN_VENV=1 or run build.sh again)." >&2; return 1; }
-    echo "build venv setuptools ${have} (minimum ${GPU_TUNED_SETUPTOOLS_MIN})"
+    local venv_dir="${1:?usage: gpu_tuned_check_venv_setuptools <venv-dir>}"
+    _gpu_tuned_py check-venv-setuptools "${venv_dir}" "${GPU_TUNED_SETUPTOOLS_MIN}"
 }
 
 if [[ -z "${GPU_TUNED_NO_ERR_TRAP:-}" && -z "$(trap -p ERR)" ]]; then

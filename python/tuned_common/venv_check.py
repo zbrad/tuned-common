@@ -7,7 +7,9 @@ tuned-common.sh (2026-12-12). The checks and the wording are the bash functions'
   it), a stale <repo-root>/*.egg-info whose version differs from what this venv's pip
   reports, and a build/**/CMakeCache.txt (outside _deps/) naming another source tree;
 - pinned: each package's installed version, warning when a tuned build's tag is missing;
-- stray: warn about packages that should not be installed at all.
+- stray: warn about packages that should not be installed at all;
+- setuptools_minimum: the venv's own setuptools is at least the minimum, compared by
+  `sort -V -C` as bash compared it (gpu_tuned_check_venv_setuptools, 2026-12-14).
 
 Lines come back as (stream, text) pairs, in order, so the caller can keep stdout and
 stderr interleaved as bash printed them. Paths are compared as given, not resolved.
@@ -19,7 +21,7 @@ text with undecodable bytes replaced.
 
 from glob import escape, glob
 from logging import getLogger
-from os import scandir
+from os import X_OK, access, scandir
 from pathlib import Path
 from subprocess import DEVNULL, PIPE
 from subprocess import run as run_process
@@ -111,6 +113,48 @@ class VenvCheck:
                     )
                 )
         return lines
+
+    @staticmethod
+    def setuptools_minimum(venv_dir: str, minimum: str) -> tuple[int, Lines]:
+        """The package-time gate (H10): <venv_dir>'s setuptools is at least <minimum>.
+
+        Reads the venv's own bin/python (executable, as test -x), its stderr dropped.
+        The order is GNU `sort -V -C` on "<minimum>\n<have>", so an empty or odd
+        version compares as bash compared it.
+        """
+        python = f"{venv_dir}/bin/python"
+        if not access(python, X_OK):
+            return 1, [
+                (
+                    ERR,
+                    f"ERROR: no build venv python at {python}; the setuptools minimum "
+                    "cannot be checked.",
+                )
+            ]
+        code = "import setuptools; print(setuptools.__version__)"
+        try:
+            done = run_process(
+                [python, "-c", code], stdout=PIPE, stderr=DEVNULL, check=False
+            )
+            ok = done.returncode == 0
+        except OSError:
+            ok = False
+        if not ok:
+            return 1, [
+                (ERR, f"ERROR: the build venv {venv_dir} has no importable setuptools.")
+            ]
+        have = done.stdout.decode(errors="surrogateescape").rstrip("\n")
+        order = f"{minimum}\n{have}\n".encode(errors="surrogateescape")
+        if run_process(["sort", "-V", "-C"], input=order, check=False).returncode:
+            return 1, [
+                (
+                    ERR,
+                    f"ERROR: the build venv {venv_dir} has setuptools {have}, older "
+                    f"than the minimum {minimum} (rebuild with GPU_TUNED_CLEAN_VENV=1 "
+                    "or run build.sh again).",
+                )
+            ]
+        return 0, [(OUT, f"build venv setuptools {have} (minimum {minimum})")]
 
     @staticmethod
     def installed_version(pip: list[str], package: str) -> str:

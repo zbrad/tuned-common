@@ -185,3 +185,56 @@ def test_command_audit_pinned_always_succeeds(venv: Path) -> None:
     assert rc == 0
     assert out.getvalue() == "  leftover: 1.0 (OK)\n"
     assert err.getvalue().startswith("WARNING: gpu_tuned_audit_pinned: leftover 1.0")
+
+
+def _venv_python(tmp: Path, body: str) -> str:
+    """A venv dir whose bin/python is a shell script with <body>."""
+    (tmp / "v" / "bin").mkdir(parents=True)
+    python = tmp / "v" / "bin" / "python"
+    python.write_text(f"#!/bin/sh\n{body}\n")
+    python.chmod(0o755)
+    return str(tmp / "v")
+
+
+def test_setuptools_minimum_newer_version_passes(tmp_path: Path) -> None:
+    """84.10.0 against 84.2 sorts as a version, not text: one stdout line, rc 0."""
+    venv = _venv_python(tmp_path, "echo 84.10.0")
+    assert VenvCheck.setuptools_minimum(venv, "84.2") == (
+        0,
+        [(OUT, "build venv setuptools 84.10.0 (minimum 84.2)")],
+    )
+
+
+def test_setuptools_minimum_older_version_is_refused(tmp_path: Path) -> None:
+    """80.10.2 is older than 84.2: the error names both and the remedy."""
+    venv = _venv_python(tmp_path, "echo 80.10.2")
+    rc, lines = VenvCheck.setuptools_minimum(venv, "84.2")
+    assert rc == 1 and lines == [
+        (
+            ERR,
+            f"ERROR: the build venv {venv} has setuptools 80.10.2, older than the "
+            "minimum 84.2 (rebuild with GPU_TUNED_CLEAN_VENV=1 or run build.sh again).",
+        )
+    ]
+
+
+def test_setuptools_minimum_without_setuptools_is_refused(tmp_path: Path) -> None:
+    """A python whose import fails: the no-setuptools error."""
+    venv = _venv_python(tmp_path, "exit 1")
+    assert VenvCheck.setuptools_minimum(venv, "84.2") == (
+        1,
+        [(ERR, f"ERROR: the build venv {venv} has no importable setuptools.")],
+    )
+
+
+def test_setuptools_minimum_without_python_is_refused(tmp_path: Path) -> None:
+    """No bin/python: the error names the path it looked at."""
+    venv = str(tmp_path / "none")
+    rc, lines = VenvCheck.setuptools_minimum(venv, "84.2")
+    assert rc == 1 and lines == [
+        (
+            ERR,
+            f"ERROR: no build venv python at {venv}/bin/python; the setuptools "
+            "minimum cannot be checked.",
+        )
+    ]
