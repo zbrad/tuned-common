@@ -40,6 +40,23 @@ exactly that (the **carry gate**). Where it fails, you have two real options:
 - **Rebuild on the tag** (manual, below): a cherry-pick rewrite of our commits, then a
   force-push. Not automated; each push needs your approval.
 
+### Tuned branches follow release tags only (decided 2026-12-14)
+
+The user's rule from 2026-12-14: `tuned-builds` (and any other tuned branch that releases)
+merges **only upstream release tags**, never upstream main, so every release is named after
+an upstream release and the next tag can always be merged (the carry gate passes). `--pin`
+of an upstream-main commit is for a short-lived experiment branch that is never merged back
+into a tuned branch. Building output for several versions is kept apart by folders
+(`tuned/build/...`, `tuned/releases/`), not by more branches.
+
+A tuned branch that already merged main past a release (vllm's `tuned-builds` merged
+`bb0f90db10`, 705 commits past where v0.35.0's branch left main) moves to the release on a
+**new branch**, not by a force-push: `tuned-builds-0.35.0` was cut from its last tag merge
+(v0.34.0), v0.35.0 merged by hand, and the fork's later commits cherry-picked with `-x`
+(zbrad/vllm, 2026-12-14). Its wheel is named after the release (0.35.0+<label>):
+`tuned/upstream_version.py` there checks that HEAD holds no upstream-main commit the tag
+lacks.
+
 ## Per-repo policy, from `plan --fetch` on 2026-10-11
 
 | Repo | Strategy | Newest stable tag | Result today |
