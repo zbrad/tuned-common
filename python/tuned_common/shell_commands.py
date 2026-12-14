@@ -294,6 +294,18 @@ class ShellCommands:
             ),
             "audit-deps": ("gpu_tuned_audit_deps", 4, _ANY, self.audit_deps),
             "check-pytest": ("gpu_tuned_check_pytest", 2, 2, self.check_pytest),
+            "freeze-requirements": (
+                "gpu_tuned_freeze_requirements",
+                3,
+                3,
+                self.freeze_requirements,
+            ),
+            "pip-install-requirements": (
+                "gpu_tuned_pip_install_requirements",
+                5,
+                _ANY,
+                self.pip_install_requirements,
+            ),
             "audit-freeze-reqs": (
                 "gpu_tuned_audit_venv",
                 1,
@@ -787,6 +799,22 @@ class ShellCommands:
         """<python>'s pytest satisfies <spec> (GPU_TUNED_PYTEST_SPEC, as an argument)."""
         if not self._pip_requirements(*args).check_pytest():
             raise _Refused("")
+
+    def freeze_requirements(self, args: list[str]) -> None:
+        """The lock's text on stdout: <python3> <requirements> <pipefail>, from the shell."""
+        python, requirements, pipefail = args
+        pip = self._pip_requirements(python, "")
+        rc = pip.freeze(requirements, pipefail == "1", self._stdout)
+        if rc:
+            raise _Refused("", rc=rc)
+
+    def pip_install_requirements(self, args: list[str]) -> None:
+        """pip install -r under the lock: <python3> <spec> <unlocked> <tmpdir> <req> [args]."""
+        python, spec, unlocked, tmpdir, requirements, *pip_args = args
+        pip = self._pip_requirements(python, spec)
+        rc = pip.install(requirements, pip_args, unlocked == "1", tmpdir)
+        if rc:
+            raise _Refused("", rc=rc)
 
     def audit_freeze_reqs(self, args: list[str]) -> None:
         """A venv's pip freeze as requirements (stdout) and notes (stderr)."""

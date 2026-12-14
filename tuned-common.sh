@@ -2020,17 +2020,15 @@ gpu_tuned_check_venv_resolution() {
 # gpu_tuned_install_setuptools to the current release, C8). The lock is what a build that passed was run with; commit it, and
 # builds install under it (gpu_tuned_pip_install_requirements), so a dependency does not move between releases unnoticed. It
 # is specific to the interpreter and platform that made it, and the header says which (H12).
+# Python since 2026-12-14: tuned_common.shell_commands (freeze-requirements, on PipRequirements) writes the lock's text;
+# the text above is its specification. The venv check, the redirect into the lock (so it is not opened when no venv is
+# active) and the count stay here; the python3 this shell resolves and its pipefail go in as arguments.
 gpu_tuned_freeze_requirements() {
     local req="${1:?usage: gpu_tuned_freeze_requirements <requirements-file>}" lock
     lock="${req%.txt}.lock"
     [[ -n "${VIRTUAL_ENV:-}" ]] || { echo "ERROR: gpu_tuned_freeze_requirements: no build venv is active." >&2; return 1; }
-    {
-        echo "# Locked by gpu_tuned_freeze_requirements from the build venv that passed, for ${req##*/}."
-        echo "# $(python3 -c 'import sys; print("Python", sys.version.split()[0])'), $(uname -m)."
-        echo "# Regenerate: build once with GPU_TUNED_UNLOCKED=1, run gpu_tuned_freeze_requirements, review the diff."
-        python3 -m pip freeze --disable-pip-version-check 2>/dev/null | grep -E '^[A-Za-z0-9_.-]+==' \
-            | grep -viE '^(pip|setuptools)==' | sort -f
-    } > "${lock}" || return 1
+    _gpu_tuned_py freeze-requirements "$(command -v python3 2>/dev/null || echo python3)" "${req}" \
+        "$( [[ -o pipefail ]] && echo 1 || true)" > "${lock}" || return 1
     echo "locked $(grep -c '==' "${lock}") packages in ${lock}"
 }
 
@@ -2041,28 +2039,15 @@ gpu_tuned_freeze_requirements() {
 # Either way it also passes GPU_TUNED_PYTEST_SPEC as a constraint: it caps pytest when the file asks for pytest and installs
 # nothing when it does not, so a requirements file may say a bare `pytest` and its lock records the version that resolved.
 # A lock whose pytest pin is outside the spec is refused before pip runs, with the way to regenerate it.
+# Python since 2026-12-14: tuned_common.shell_commands (pip-install-requirements, on PipRequirements); the text above is
+# its specification. pip runs on this shell's streams with its rc returned; the python3 this shell resolves and the
+# values go in as arguments. `|| return`, as bash's `|| rc=$?` did, keeps the ERR trap from firing inside the function:
+# under `| head` its message would hit the closed pipe and turn pip's rc into 141.
 gpu_tuned_pip_install_requirements() {
-    local req="${1:?usage: gpu_tuned_pip_install_requirements <requirements-file> [pip-args...]}" lock pinned cons rc=0
+    local req="${1:?usage: gpu_tuned_pip_install_requirements <requirements-file> [pip-args...]}"
     shift
-    lock="${req%.txt}.lock"
-    cons="$(mktemp "${TMPDIR:-/tmp}/gpu-tuned-constraints.XXXXXX")" || return 1
-    printf '%s\n' "${GPU_TUNED_PYTEST_SPEC}" > "${cons}"
-    if [[ -f "${lock}" && "${GPU_TUNED_UNLOCKED:-}" != "1" ]]; then
-        pinned="$(sed -n 's/^[Pp]ytest==\([^[:space:]]*\).*/\1/p' "${lock}" | head -1)"
-        if [[ -n "${pinned}" ]] && ! gpu_tuned_spec_allows python3 "${GPU_TUNED_PYTEST_SPEC}" "${pinned}"; then
-            echo "ERROR: ${lock##*/} pins pytest==${pinned}, outside ${GPU_TUNED_PYTEST_SPEC} (GPU_TUNED_PYTEST_SPEC)." >&2
-            echo "  Regenerate the lock: build once with GPU_TUNED_UNLOCKED=1, run gpu_tuned_freeze_requirements, review the diff." >&2
-            rm -f "${cons}"
-            return 1
-        fi
-        echo "installing ${req##*/} under ${lock##*/} and ${GPU_TUNED_PYTEST_SPEC}"
-        python3 -m pip install -r "${req}" -c "${lock}" -c "${cons}" "$@" || rc=$?
-    else
-        echo "installing ${req##*/} UNLOCKED (no ${lock##*/}, or GPU_TUNED_UNLOCKED=1), under ${GPU_TUNED_PYTEST_SPEC}"
-        python3 -m pip install -r "${req}" -c "${cons}" "$@" || rc=$?
-    fi
-    rm -f "${cons}"
-    return "${rc}"
+    _gpu_tuned_py pip-install-requirements "$(command -v python3 2>/dev/null || echo python3)" \
+        "${GPU_TUNED_PYTEST_SPEC}" "${GPU_TUNED_UNLOCKED:-}" "${TMPDIR:-/tmp}" "${req}" "$@" || return
 }
 
 # gpu_tuned_spec_allows <python> <requirement-spec> <version> -- rc 0 when <version> satisfies <requirement-spec> (e.g.
