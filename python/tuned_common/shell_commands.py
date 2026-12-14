@@ -76,6 +76,8 @@ Commands (the bash function each serves):
     audit-freeze-reqs <freeze.txt>           gpu_tuned_audit_venv, what to audit
     audit-verdict <audit.json> <allow-file>  _gpu_tuned_pip_audit_verdict
     verify-venv <venv-dir> <repo-root>       gpu_tuned_verify_venv
+    check-mapped-libs <python> <mode> <prefixes> <setup-code>
+                                             gpu_tuned_check_mapped_libs
     audit-pinned <pip-cmd> [<pkg>=<tag>...]  gpu_tuned_audit_pinned
     audit-stray <pip-cmd> [<pkg>...]         gpu_tuned_audit_stray
     check-venv-resolution <virtual-env> [<tool>=<resolved>...]
@@ -149,6 +151,7 @@ from tuned_common.git_repo import GitRepo
 from tuned_common.host_platform import HostPlatform
 from tuned_common.jit_cache_gate import JitCacheGate
 from tuned_common.lib_stamp import LibStamp
+from tuned_common.mapped_libs import MappedLibs
 from tuned_common.gh_cli import GhCli
 from tuned_common.loader_check import LoaderCheck
 from tuned_common.native_tag import NativeTag
@@ -339,6 +342,12 @@ class ShellCommands:
                 self.audit_verdict,
             ),
             "verify-venv": ("gpu_tuned_verify_venv", 2, 2, self.verify_venv),
+            "check-mapped-libs": (
+                "gpu_tuned_check_mapped_libs",
+                4,
+                4,
+                self.check_mapped_libs,
+            ),
             "audit-pinned": ("gpu_tuned_audit_pinned", 1, _ANY, self.audit_pinned),
             "audit-stray": ("gpu_tuned_audit_stray", 1, _ANY, self.audit_stray),
             "check-venv-resolution": (
@@ -873,6 +882,21 @@ class ShellCommands:
         """The audit report lines, all on stdout as the heredoc printed them."""
         passed, lines = DependencyAudit.report_lines(Path(args[0]), args[1])
         self._verdict(passed, lines)
+
+    def check_mapped_libs(self, args: list[str]) -> None:
+        """<python> <mode> <prefixes> <setup>: each library mapped from one file."""
+        python, mode, prefixes, setup = args
+        fn = "gpu_tuned_check_mapped_libs"
+        if not python or not setup:
+            usage = f"usage: {fn} <python> <strict|allow-identical> "
+            raise _Refused(usage + "<venv-only-prefixes> <setup-code>", end="", rc=2)
+        if mode not in ("strict", "allow-identical"):
+            raise _Refused(
+                f"the mode must be strict or allow-identical, not '{mode}'", rc=2
+            )
+        self._stdout.flush()
+        rc, lines = MappedLibs.check(python, mode, prefixes, setup)
+        self._checked(rc, [(True, line) for line in lines])
 
     def verify_venv(self, args: list[str]) -> None:
         """Refuse a venv or build/ copied from another checkout, or stale egg-info."""

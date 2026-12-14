@@ -889,60 +889,10 @@ gpu_tuned_smoke_wheel() {
 # Prints one verdict line, "clean", "clean (byte-identical copies of: a, b)" or the problems, and returns 0 only
 # for a clean verdict (2 for a usage error). If the probe itself fails, its last lines are printed instead.
 # GPU_TUNED_MAPS_FILE=<file> reads that file instead of the process's /proc/self/maps (for the tests).
+# Python since 2026-12-14: tuned_common.shell_commands (check-mapped-libs, on MappedLibs; the probe the target python
+# runs is python/tuned_common/mapped_libs_probe.py, moved there unchanged). The text above is its specification.
 gpu_tuned_check_mapped_libs() {
-    local py="${1:-}" mode="${2:-}" prefixes="${3:-}" setup="${4:-}" fn="gpu_tuned_check_mapped_libs" work out verdict prc=0
-    if [[ -z "${py}" || -z "${setup}" ]]; then
-        echo "ERROR: ${fn}: usage: ${fn} <python> <strict|allow-identical> <venv-only-prefixes> <setup-code>" >&2
-        return 2
-    fi
-    case "${mode}" in
-        strict|allow-identical) ;;
-        *) echo "ERROR: ${fn}: the mode must be strict or allow-identical, not '${mode}'." >&2; return 2 ;;
-    esac
-    work="$(mktemp -d)"
-    out="$(cd "${work}" && env -u PYTHONPATH "${py}" -I -W ignore -c '
-import collections, hashlib, os, sys
-mode, setup = sys.argv[1], sys.argv[3]
-prefixes = tuple(p for p in sys.argv[2].split(",") if p)
-exec(setup, {})
-by = collections.defaultdict(set)
-for line in open(os.environ.get("GPU_TUNED_MAPS_FILE") or "/proc/self/maps"):
-    fields = line.split()
-    p = fields[-1] if fields else ""
-    if ".so" in p and p.startswith("/"):
-        by[os.path.basename(p).split(".so")[0]].add(os.path.realpath(p))
-def digest(path):
-    # An unreadable file cannot be shown identical to anything: its own path stands in, so it never matches.
-    try:
-        with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        return "unreadable:" + path
-def wsl_pair(v):
-    dx = by.get("libdxcore", set())
-    return (len(v) == 2 and sum(x.startswith("/usr/lib/wsl/lib/") for x in v) == 1
-            and sum(x.startswith("/usr/lib/wsl/drivers/") for x in v) == 1
-            and len(dx) == 1 and next(iter(dx)).startswith("/usr/lib/wsl/lib/"))
-def tolerated(k, v):
-    if wsl_pair(v):
-        return True
-    return mode == "allow-identical" and (".cpython-" in k or len({digest(x) for x in v}) == 1)
-bad = [f"{k}: {sorted(v)}" for k, v in sorted(by.items()) if len(v) > 1 and not tolerated(k, v)]
-if prefixes:
-    bad += [f"{k} from {sorted(v)}" for k, v in sorted(by.items())
-            if k.startswith(prefixes) and not all(x.startswith(sys.prefix) for x in v)]
-same = sorted(k for k, v in by.items() if mode == "allow-identical" and len(v) > 1 and ".cpython-" not in k
-              and not wsl_pair(v) and len({digest(x) for x in v}) == 1)
-print("; ".join(bad) if bad else "clean" + (" (byte-identical copies of: " + ", ".join(same) + ")" if same else ""))
-' "${mode}" "${prefixes}" "${setup}" 2>&1)" || prc=$?
-    rmdir "${work}" 2>/dev/null || true
-    verdict="$(printf '%s\n' "${out}" | tail -1)"
-    if [[ "${prc}" -eq 0 && "${verdict}" == clean* ]]; then
-        echo "${verdict}"
-        return 0
-    fi
-    printf '%s\n' "${out}" | tail -5
-    return 1
+    _gpu_tuned_py check-mapped-libs "${1:-}" "${2:-}" "${3:-}" "${4:-}"
 }
 
 # gpu_tuned_require_pushed [repo-dir] -- fail unless HEAD is contained in a branch on origin (fetched first). A GitHub
