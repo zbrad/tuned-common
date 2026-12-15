@@ -75,7 +75,12 @@ VENV_USE_RE = r"venv\s+|-m\s+venv|bin/activate|pip3?\s+(install|wheel)"
 VENV_MAKE_RE = r"-m\s+venv|uv\s+venv|virtualenv|gpu_tuned_setup_build_venv"
 I5_RE = r"gpu_tuned_publish_release|gpu_tuned_publish_ready|gh\s+release\s+create|git\s+(tag|push)"
 LOCK_LINE_RE = re.compile(r"^[A-Za-z0-9_.-]+==\S+$")
-NOTES_RE = re.compile(r"RELEASE_NOTES_0\.[0-9]{8}\.[0-9]+-[a-z0-9]+-cu[0-9]+\.md$")
+# Notes of a date-label tag, its leading "v" dropped: <ver>-<YYYYMMDDhhmm> (2026-12-15),
+# <ver>-<YYYYMMDD>.<seq> (2026-12-12) and 0.<YYYYMMDD>.<seq> (2026-10-15).
+_NOTES_TAG = r"(0\.[0-9]{8}\.[0-9]+|[0-9]+(\.[0-9]+){0,3}-([0-9]{12}|[0-9]{8}\.[0-9]+))"
+NOTES_RE = re.compile(
+    rf"RELEASE_NOTES_{_NOTES_TAG}-[a-z0-9]+(-[a-z0-9]+)*-cu[0-9]+\.md$"
+)
 HOSTNAME_RE = r"zspark-[0-9]+|zbrad-(duo|ven[0-9]*)"
 
 
@@ -744,12 +749,10 @@ class TunedCompliance:
 
     def chk_I2(self) -> tuple[str, str]:
         """Date-label release notes are tracked, none DRAFT."""
-        listing = (
-            self.git.output("ls-files", "tuned/releases/RELEASE_NOTES_0.*.md") or ""
-        )
+        listing = self.git.output("ls-files", "tuned/releases/RELEASE_NOTES_*.md") or ""
         notes = [n for n in listing.splitlines() if NOTES_RE.search(n)]
         if not notes:
-            return "FAIL", "no tracked RELEASE_NOTES_0.<date>.<seq>-<variant>-<cuda>.md"
+            return "FAIL", "no tracked date-label RELEASE_NOTES_<tag>.md"
         bad = [
             n.rsplit("/", 1)[-1]
             for n in notes

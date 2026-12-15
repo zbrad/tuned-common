@@ -14,7 +14,7 @@ from typing import Callable, Optional
 
 import pytest
 
-from tuned_compliance import TunedCompliance
+from tuned_compliance import NOTES_RE, TunedCompliance
 
 SRC = Path(__file__).resolve().parent.parent
 NOTES = "tuned/releases/RELEASE_NOTES_0.20261016.0-gb10-cu133.md"
@@ -1084,3 +1084,18 @@ def test_main_json_report_parses(
     TunedCompliance.main([str(fixture.good), "--json"])
     report = json.loads(capsys.readouterr().out)
     assert {r["id"] for r in report["rows"]} >= {"A1", "J6"}
+
+
+@pytest.mark.parametrize(
+    "name,matches",
+    [
+        ("tuned/releases/RELEASE_NOTES_0.20261016.0-gb10-cu133.md", True),
+        ("tuned/releases/RELEASE_NOTES_26.12.0-20261215.1-gb10-cu134.md", True),
+        ("tuned/releases/RELEASE_NOTES_26.12.0-202612152147-gb10-cu134.md", True),
+        ("tuned/releases/RELEASE_NOTES_1.1.1-202612150530-rtx50-win-cu134.md", True),
+        ("tuned/releases/RELEASE_NOTES_26.12.0+gb10.cu134.20261028.1.md", False),
+        ("tuned/releases/RELEASE_NOTES_26.12_gb10_cu134.md", False),
+    ],
+)
+def test_notes_re_reads_every_date_label_tag(name: str, matches: bool) -> None:
+    assert (NOTES_RE.search(name) is not None) == matches

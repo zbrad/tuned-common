@@ -50,6 +50,9 @@ TUNED_PART = r"[a-z][a-z0-9]*\.cu[0-9]+\.tuning\."
 DATED_RE = re.compile(
     rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{7}})(?:\.(?:0|[1-9][0-9]*))?$"
 )
+# The UTC stamp <YYYYMMDDhhmm> (2026-12-15), one segment because PEP 440 drops the leading
+# zeros of a separate .hhmm.
+STAMP_RE = re.compile(rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{11}})$")
 COUNTER_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
 LEGACY_V_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}v[0-9]+$")
 PLATFORM_ONLY_RE = re.compile(r"^cu[0-9]+$")
@@ -66,7 +69,7 @@ TUNED_VARIANT_RE = re.compile(
 ACCEPTED = (DATED,)
 
 CLASS_MEANING = {
-    DATED: "current rule (<variant>.cu<cuda>.<YYYYMMDD>[.<seq>])",
+    DATED: "date label (<variant>.cu<cuda>.<YYYYMMDDhhmm>, or <YYYYMMDD>[.<seq>] before 2026-12-15)",
     COUNTER: "tuning.N counter (previous rule, retired 2026-12-12; kept, not renamed)",
     LEGACY_V: "legacy tuning.vN (fused counter; kept, not renamed)",
     PRE_MARKER: "tuned variant but no tuning counter",
@@ -115,6 +118,9 @@ class WheelVersionAudit:
         """Return the scheme name for a normalized local version label."""
         if not local:
             return NO_LOCAL
+        stamped = STAMP_RE.match(local)
+        if stamped and DateLabel.valid_stamp(stamped.group(1)):
+            return DATED
         dated = DATED_RE.match(local)
         if dated and DateLabel.valid_date(dated.group(1)):
             return DATED

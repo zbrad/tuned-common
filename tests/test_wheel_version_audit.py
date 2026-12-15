@@ -29,6 +29,9 @@ def _audit(*rows: tuple[str, str, str]) -> WheelVersionAudit:
     [
         ("gb10.cu134.20261010", DATED),
         ("gb10.cu134.20261010.1", DATED),
+        ("gb10.cu134.202612150530", DATED),
+        ("g44a0a3c96.rtx50.win.cu134.202612152147", DATED),
+        ("gb10.cu134.202612152400", PRE_MARKER),  # hour 24: not a stamp, refused
         ("g44a0a3c96.gb10.cu134.20261010", DATED),
         ("gb10.cu134.20261010.0", DATED),
         # A hyphenated variant (rtx50-win) is spelled with a dot in a local label:
