@@ -80,6 +80,7 @@ refusal leaves the recorded commit where it was. Full rules: the docstring of `t
 - `gpu_tuned_verify_arch <so> <expected-arch>` — confirm a `.so` embeds exactly one matching cubin arch
 - `gpu_tuned_verify_cuda_compat <so> <expected-cuda-ver>` — confirm CUDA runtime major-version compat
 - `gpu_tuned_embed_build_info <target> <variant> <package> <version> [hw-label] [repo-url]` — stamp a greppable build-info ELF section
+- `gpu_tuned_protect_torch_pin <venv-dir> [<exact-torch-version>]` — guard a venv's tuned torch against being silently swapped by a companion package's exact pin (sglang's build calls it)
 
 - `gpu_tuned_load_toolkit <data-dir> <variant> <toolkit-id>` — select a CUDA toolkit from `toolkits/<id>.env` (+ optional `<variant>-<id>.env`); exports `CUDA_VER`/`CUDA_TAG`/`CUDA_HOME`/`GPU_TUNED_TOOLKIT_LIB_DIR`. With no id it uses the highest *defined* toolkit (by declared CUDA version) and prints the full list and why; it never consults `/usr/local/cuda` or what is installed
 - `gpu_tuned_verify_toolkit` — confirm the install matches its definition (nvcc release, libnccl2 package version)
