@@ -2,6 +2,25 @@
 
 Part of the fleet design in `ARCHITECTURE.md` (requirements E1-E8); this file holds the detail and the research.
 
+**Coming: the UTC stamp `<YYYYMMDDhhmm>` (user decision 2026-12-15).** The label becomes the UTC
+date and 24-hour time at which it is assigned (at packaging or at build, as E4 already places
+it), written as one 12-digit segment, with no sequence and no tag lookup:
+`2.15.0+gb10.cu134.202612152147`, `v26.12.0-202612152147-gb10-cu134`. The user's reasons: a
+build date should be roughly when the binaries were built, packaged or released, not HEAD's
+commit date ("i don't expect a build date to be relative to a repo hashcode date"); and a
+re-package means "get rid of the bad one, and use this one instead". It is one segment
+because PEP 440 drops the leading zeros of a numeric local segment: checked with
+`packaging`, `...20261215.0530` normalizes to `...20261215.530`, while `...202612150530`
+stays as written. Every stamp ranks above every older `<YYYYMMDD>[.<seq>]` label, under PEP
+440 (12 digits against 8 in the first local segment) and in `NativeTag.newest`
+(`DateLabel.sort_key`); stamps exist only after the cutover, so that is also their real order.
+Published labels are never renamed. Rollout in two phases: (1) every reader accepts the
+stamp (`ReleaseLabel.date_label`, `NativeTag`, `WheelLabel`, `wheel_version_audit`,
+`tuned_compliance` I2, `gpu_tuned_valid_stamp`, `gpu_tuned_label_text`, and the stamp
+branch of `gpu_tuned_local_version_dated`), vendored into every consumer; (2) only then
+`gpu_tuned_allocate_date_label` switches from HEAD's date plus a sequence to the clock, and
+the rule text below is rewritten. Until (2) the rule below is what the allocator does.
+
 **Rule (current, user decision 2026-10-11):** every tuned wheel carries this PEP 440
 local-version label, built only by `gpu_tuned_local_version_dated` (in
 `tuned-common.sh`), never by hand:

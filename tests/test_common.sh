@@ -217,6 +217,10 @@ wl() { printf "$w" "$1"; }
 check "wheel_label: a date label passes" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label /x/$(wl +gb10.cu134.20261011)"
 check "wheel_label: a date label with a sequence passes" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.20261011.2)"
 check "wheel_label: an scm segment before the variant passes" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +g97106f879.gb10.cu133.20261011)"
+check "wheel_label: a UTC stamp label passes" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.202612152147)"
+check "wheel_label: a stamp at 05:30 keeps its zero" 0 "-" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.202612150530)"
+check "wheel_label: a stamp with hour 24 is refused" 1 "24-hour clock" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.202612152400)"
+check "wheel_label: a stamp with minute 60 is refused" 1 "24-hour clock" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.202612152160)"
 check "wheel_label: no local version is refused" 1 "no local version label" "-" "${pre}; gpu_tuned_check_wheel_label torch-2.15.0-cp314-cp314-linux_aarch64.whl"
 check "wheel_label: platform-only +cu133 is refused" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +cu133)"
 check "wheel_label: the counter is refused by default" 1 "is not <variant>" "-" "${pre}; gpu_tuned_check_wheel_label $(wl +gb10.cu134.tuning.62)"
@@ -497,6 +501,41 @@ check "publish_release: without GPU_TUNED_PRERELEASE there is no --prerelease" 0
 check "publish_release: a clean tree reaches gh create" 0 "-" "OK: published o/r@v0.20261011.0-gb10-cu134" \
   "${pre}; ${ingate}; gpu_tuned_publish_release o/r v0.20261011.0-gb10-cu134 title notes asset; grep -q 'release create v0.20261011.0-gb10-cu134' '${gate}/gh.log'"
 rm -rf "${gate}"
+
+# --- UTC stamp labels (2026-12-15) ---
+check "valid_stamp: a real date and 24-hour time" 0 "-" "-" "${pre}; gpu_tuned_valid_stamp 202612152147"
+check "valid_stamp: midnight" 0 "-" "-" "${pre}; gpu_tuned_valid_stamp 202612150000"
+check "valid_stamp: hour 24 is refused" 0 "-" "^refused$" "${pre}; if gpu_tuned_valid_stamp 202612152400; then echo accepted; else echo refused; fi"
+check "valid_stamp: minute 60 is refused" 0 "-" "^refused$" "${pre}; if gpu_tuned_valid_stamp 202612150960; then echo accepted; else echo refused; fi"
+check "valid_stamp: an impossible date is refused" 0 "-" "^refused$" "${pre}; if gpu_tuned_valid_stamp 202602301200; then echo accepted; else echo refused; fi"
+check "valid_stamp: an 8-digit date is not a stamp" 0 "-" "^refused$" "${pre}; if gpu_tuned_valid_stamp 20261215; then echo accepted; else echo refused; fi"
+check "label_text: a stamp is written as it is" 0 "-" "^202612150530$" "${pre}; gpu_tuned_label_text 202612150530"
+check "label_text: a bare date gets .0" 0 "-" "^20261215\.0$" "${pre}; gpu_tuned_label_text 20261215"
+check "label_text: a sequence stays" 0 "-" "^20261215\.2$" "${pre}; gpu_tuned_label_text 20261215.2"
+check "label_text: a zero-padded sequence is refused" 1 "is not a" "-" "${pre}; gpu_tuned_label_text 20261215.01"
+check "label_text: a bad stamp is refused" 1 "is not a" "-" "${pre}; gpu_tuned_label_text 202612152400"
+check "stamp label: one segment, no sequence" 0 "-" "^gb10\.cu134\.202612150530$" \
+  "${pre}; gpu_tuned_local_version_dated gb10 134 202612150530"
+check "stamp label: seq 0 is the same as omitted" 0 "-" "^gb10\.cu134\.202612152147$" \
+  "${pre}; gpu_tuned_local_version_dated gb10 134 202612152147 0"
+check "stamp label: a sequence is refused" 1 "takes no sequence" "-" \
+  "${pre}; gpu_tuned_local_version_dated gb10 134 202612152147 1"
+check "stamp label: a bad time is refused" 1 "24-hour time" "-" \
+  "${pre}; gpu_tuned_local_version_dated gb10 134 202612152460"
+check "stamp label: a hyphenated variant is dotted" 0 "-" "^rtx50\.win\.cu134\.202612152147$" \
+  "${pre}; gpu_tuned_local_version_dated rtx50-win 134 202612152147"
+check "native_tag: a stamp label" 0 "-" "^v26\.12\.0-202612152147-gb10-cu134$" \
+  "${pre}; gpu_tuned_native_tag gb10 cu134 202612152147 26.12.0"
+check "native_tag: the v0 form takes no stamp" 1 "takes no stamp" "-" \
+  "${pre}; gpu_tuned_native_tag gb10 cu134 202612152147"
+check "date_label: reads a stamp tag" 0 "-" "^202612152147$" \
+  "${pre}; gpu_tuned_date_label v26.12.0-202612152147-gb10-cu134"
+check "date_label: reads a stamp wheel" 0 "-" "^202612150530$" \
+  "${pre}; gpu_tuned_date_label 2.15.0+gb10.cu134.202612150530"
+check "newest_release_tag: a stamp outranks the same day's .1" 0 "-" "^v26\.12\.0-202612150004-gb10-cu134$" \
+  "${pre}; printf '%s\n' v26.12.0-20261215.1-gb10-cu134 v26.12.0-202612150004-gb10-cu134 v26.12.0-20261215.0-gb10-cu134 | gpu_tuned_newest_release_tag gb10 cu134"
+check "newest_release_tag: the later stamp wins" 0 "-" "^v26\.12\.0-202612160001-gb10-cu134$" \
+  "${pre}; printf '%s\n' v26.12.0-202612160001-gb10-cu134 v26.12.0-202612152359-gb10-cu134 | gpu_tuned_newest_release_tag gb10 cu134"
 
 # --- date-form wheel label ---
 check "dated label: the first build of the day is written .0" 0 "-" "^gb10\.cu134\.20261010\.0$" \

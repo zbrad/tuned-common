@@ -19,6 +19,8 @@ from tuned_common.shell_commands import ShellCommands
         ("v0.20261011.0-gb10-cu134", "0 20261011 0 gb10 cu134"),
         ("v1.2.3.4-20261115.1-gb10-cu134", "1.2.3.4 20261115 1 gb10 cu134"),
         ("v1.0.0-20261114.0-rtx50-win-cu134", "1.0.0 20261114 0 rtx50-win cu134"),
+        ("v26.12.0-202612152147-gb10-cu134", "26.12.0 202612152147 0 gb10 cu134"),
+        ("v1.1.1-202612150530-rtx50-win-cu134", "1.1.1 202612150530 0 rtx50-win cu134"),
     ],
 )
 def test_fields_reads_every_dated_form(tag: str, line: str) -> None:
@@ -32,6 +34,10 @@ def test_fields_reads_every_dated_form(tag: str, line: str) -> None:
     [
         "v0.20261311.0-gb10-cu134",  # month 13
         "v1.0.0-20261115.01-gb10-cu134",  # zero-padded sequence
+        "v26.12.0-202612152400-gb10-cu134",  # stamp with hour 24
+        "v26.12.0-202612152160-gb10-cu134",  # stamp with minute 60
+        "v26.12.0-202602301200-gb10-cu134",  # stamp on 30 February
+        "v26.12.0-2026121521470-gb10-cu134",  # 13 digits
         "v01.0.0-20261115.1-gb10-cu134",
         "v1.2.3.4.5-20261115.1-gb10-cu134",  # five version parts
         "v1.0.0-20261115.1-GB10-cu134",
@@ -134,3 +140,42 @@ def test_command_check_release_tag_refuses_undated_tag() -> None:
     assert _run("", "check-release-tag", "v1.2-gb10-cu134")[0] == 1
     assert _run("", "check-release-tag", "v1.0.0-20261115.1-gb10-cu134")[0] == 0
     assert _run("", "check-release-tag", "v1.2-gb10-cu134", "1")[0] == 64
+
+
+def test_newest_stamp_outranks_same_day_sequence() -> None:
+    tags = [
+        "v26.12.0-20261215.1-gb10-cu134",
+        "v26.12.0-202612150004-gb10-cu134",
+        "v26.12.0-20261215.0-gb10-cu134",
+    ]
+    assert NativeTag.newest(tags, "gb10", "cu134") == (
+        "v26.12.0-202612150004-gb10-cu134",
+        None,
+    )
+
+
+def test_newest_stamp_outranks_later_day_sequence() -> None:
+    """Every stamp ranks above every older label, as PEP 440 orders the wheels."""
+    tags = ["v26.12.0-20261216.3-gb10-cu134", "v26.12.0-202612142359-gb10-cu134"]
+    assert NativeTag.newest(tags, "gb10", "cu134")[0] == (
+        "v26.12.0-202612142359-gb10-cu134"
+    )
+
+
+def test_newest_later_stamp_wins_and_version_comes_first() -> None:
+    tags = [
+        "v26.12.0-202612160001-gb10-cu134",
+        "v26.12.0-202612152359-gb10-cu134",
+        "v26.10.0-202612170000-gb10-cu134",
+        "v26.12.0-202612170000-gb10-cu133",
+    ]
+    assert NativeTag.newest(tags, "gb10", "cu134")[0] == (
+        "v26.12.0-202612160001-gb10-cu134"
+    )
+
+
+def test_release_tag_problem_stamp_passes() -> None:
+    assert NativeTag.release_tag_problem("v26.12.0-202612152147-gb10-cu134") == (
+        True,
+        "",
+    )

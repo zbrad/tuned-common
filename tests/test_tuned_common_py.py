@@ -113,6 +113,17 @@ def test_toolkit_select_rejects_other_cuda_home() -> None:
         ("v1.0.1-dev.12431+20261116.2.rtx50-win.cu134", ""),  # SemVer, dropped
         ("v1.1.1-20261310.0-gb10-cu135", ""),
         ("v1.1.1-20261210.01-gb10-cu135", ""),
+        ("v26.12.0-202612152147-gb10-cu134", "202612152147"),
+        ("v26.12.0-202612150530-rtx50-win-cu134", "202612150530"),
+        ("2.15.0+gb10.cu134.202612150530", "202612150530"),
+        ("2.15.0+rtx50.win.cu134.202612152147", "202612152147"),
+        ("v26.12.0-202612152400-gb10-cu134", ""),  # hour 24
+        ("2.15.0+gb10.cu134.202612152160", ""),  # minute 60
+        ("v0.202612152147-gb10-cu134", ""),  # the v0 form takes no stamp
+        (
+            "2.15.0+gb10.cu134.20261215.2147",
+            "20261215.2147",
+        ),  # an old .<seq>, not a stamp
         ("b7000", ""),
     ],
 )
@@ -202,3 +213,27 @@ def test_device_spec_variants_lists_device_files() -> None:
         "rtx50",
         "rtx50-win",
     ]
+
+
+def test_release_label_native_tag_with_stamp() -> None:
+    target = BuildTarget("gb10", "cu134")
+    tag = ReleaseLabel.native_tag(target, DateLabel.parse("202612150530"), "26.12.0")
+    assert tag == "v26.12.0-202612150530-gb10-cu134"
+
+
+def test_release_label_native_tag_v0_refuses_stamp() -> None:
+    with pytest.raises(ValueError):
+        ReleaseLabel.native_tag(
+            BuildTarget("gb10", "cu134"), DateLabel.parse("202612150530")
+        )
+
+
+def test_release_label_next_seq_ignores_stamps() -> None:
+    taken = [DateLabel.parse("202612150000"), DateLabel("20261215")]
+    assert ReleaseLabel.next_seq("20261215", taken) == 1
+
+
+def test_release_label_tag_round_trips_stamp() -> None:
+    label = DateLabel.parse("202612152147")
+    tag = ReleaseLabel.native_tag(BuildTarget("rtx50-win", "cu134"), label, "1.1.1")
+    assert ReleaseLabel.date_label(tag) == label
