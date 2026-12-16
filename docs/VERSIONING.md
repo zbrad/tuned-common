@@ -2,34 +2,37 @@
 
 Part of the fleet design in `ARCHITECTURE.md` (requirements E1-E8); this file holds the detail and the research.
 
-**Coming: the UTC stamp `<YYYYMMDDhhmm>` (user decision 2026-12-15).** The label becomes the UTC
-date and 24-hour time at which it is assigned (at packaging or at build, as E4 already places
-it), written as one 12-digit segment, with no sequence and no tag lookup:
-`2.15.0+gb10.cu134.202612152147`, `v26.12.0-202612152147-gb10-cu134`. The user's reasons: a
-build date should be roughly when the binaries were built, packaged or released, not HEAD's
-commit date ("i don't expect a build date to be relative to a repo hashcode date"); and a
-re-package means "get rid of the bad one, and use this one instead". It is one segment
+**Rule (current, user decision 2026-12-15): the UTC stamp `<YYYYMMDDhhmm>`.** Every tuned
+wheel and native release carries the UTC date and 24-hour time at which its label was
+assigned (at packaging or at build, wherever E4 places it), written as one 12-digit
+segment, with no sequence and no tag lookup:
+
+```
+<public version>+<variant>.cu<cuda>.<YYYYMMDDhhmm>
+e.g.  2.15.0+gb10.cu134.202612152147       wheel
+      v26.12.0-202612152147-gb10-cu134     native release tag
+```
+
+The user's reasons: a build date should be roughly when the binaries were built, packaged
+or released, not HEAD's commit date ("i don't expect a build date to be relative to a repo
+hashcode date"); and a re-package means "get rid of the bad one, and use this one instead",
+so it gets a new, later label rather than the next number of an old date. It is one segment
 because PEP 440 drops the leading zeros of a numeric local segment: checked with
 `packaging`, `...20261215.0530` normalizes to `...20261215.530`, while `...202612150530`
-stays as written. Every stamp ranks above every older `<YYYYMMDD>[.<seq>]` label, under PEP
-440 (12 digits against 8 in the first local segment) and in `NativeTag.newest`
-(`DateLabel.sort_key`); stamps exist only after the cutover, so that is also their real order.
-Published labels are never renamed. Rollout in two phases: (1) every reader accepts the
-stamp (`ReleaseLabel.date_label`, `NativeTag`, `WheelLabel`, `wheel_version_audit`,
-`tuned_compliance` I2, `gpu_tuned_valid_stamp`, `gpu_tuned_label_text`, and the stamp
-branch of `gpu_tuned_local_version_dated`), vendored into every consumer; (2) only then
-`gpu_tuned_allocate_date_label` switches from HEAD's date plus a sequence to the clock, and
-the rule text below is rewritten. Until (2) the rule below is what the allocator does.
+stays as written. Every stamp ranks above every older `<YYYYMMDD>[.<seq>]` label, under
+PEP 440 (12 digits against 8 in the first local segment) and in `NativeTag.newest`
+(`DateLabel.sort_key`); stamps exist only after the cutover, so that is also their real
+order. Rolled out in two phases: every reader first accepted the stamp (tuned-common `3f0e699`,
+`970e38c`), vendored into the active tuned branches; then the allocator switched to the clock.
+Branches still vendoring an older copy read no stamp until they are synced (listed in the
+2026-12-15 rollout notes, not here).
 
-**Rule (current, user decision 2026-10-11):** every tuned wheel carries this PEP 440
-local-version label, built only by `gpu_tuned_local_version_dated` (in
-`tuned-common.sh`), never by hand:
-
-```
-<public version>+<variant>.cu<cuda>.<YYYYMMDD>.<seq>
-e.g.  2.15.0+gb10.cu134.20261010.0      first build of that day
-      2.15.0+gb10.cu134.20261010.1      second build the same day
-```
+**Older form (2026-10-11 to 2026-12-15), still read, never written:**
+`<public version>+<variant>.cu<cuda>.<YYYYMMDD>.<seq>` (`2.15.0+gb10.cu134.20261010.0`), the
+date being HEAD's UTC committer date and the sequence the lowest unused for that date.
+Published labels are never renamed, so every reader still parses it. The rules below on the
+variant, the toolkit, the public version and prefixes apply to both forms; the ones on
+`<YYYYMMDD>` and `<seq>` describe the older form.
 
 - `<variant>`: lowercase alphanumeric segments joined by `-` (`gb10`, `rtx50`,
   `rtx50-win`, `n1x-win`). **In this label the joiner is written `.`, not `-`**
@@ -80,26 +83,27 @@ e.g.  2.15.0+gb10.cu134.20261010.0      first build of that day
   preceding `.cu<cuda>.`; a bare digit match would also hit a public
   `2.15.0.dev20260911`), never with a hand-written regex.
 
-### Where the date and sequence come from
+### Where the label comes from
 
-`gpu_tuned_allocate_date_label [dir] [remote]` prints the label for a build of `HEAD`:
+`gpu_tuned_allocate_date_label [dir] [remote]` prints the label for a build (Python
+`ReleaseLabel.allocate`):
 
-- **Date:** the committer date of `HEAD` in **UTC** (the separate `gpu_tuned_head_date` was removed
-  2026-12-12; the allocator reads it itself) (`TZ=UTC` with git's
-  `--date=format-local`). Not the wall clock, and not `--date=format:`, which uses the commit's own
-  recorded timezone and is a day early for a commit made at 23:30 at UTC-7 (verified in the tests).
-- **Sequence:** the **lowest unused** integer for that date, among the date labels on tags in
-  `origin` (`git ls-remote --tags`, because a GitHub release is a git tag) and on local tags. It
-  is per date across the repo: a second build that day gets `.1` even for a different CUDA tag.
-  Native tags in both forms (`v0.<date>.<seq>-...` and `v<ver>-<date>.<seq>-...`) count as taken;
-  legacy counter tags, plain versions and other dates are ignored. (Corrected 2026-11-13: this line
-  used to say native tags are ignored; the code and the test "sequence allocation sees native tags as
-  taken" have always counted them.)
-- **If `origin` cannot be read it fails loudly** and names `GPU_TUNED_LABEL_SEQ=<n>`, which
-  chooses the sequence offline (a canonical integer; `0` is the bare date). A dev build that is
-  never published sets `GPU_TUNED_LABEL_SEQ=0` and does no lookup.
-- `gpu_tuned_label_seq <label>` returns the integer (0 for a bare date), so one value renders both
-  the wheel label and the native tag (`v0.<date>.<seq>`), 0 written in both.
+- **The UTC clock now**, `date -u +%Y%m%d%H%M` in effect: 24-hour, UTC whatever `TZ` says.
+  It reads neither HEAD's date nor any tags, so it needs no network; `[dir]` and `[remote]` are
+  accepted for the callers' sake and not used.
+- **Allocate once per chain and record it** (E4): two calls a minute apart give two labels, so a
+  later stage reads the recorded label and never calls the allocator again.
+- **`GPU_TUNED_LABEL=<YYYYMMDDhhmm>`** gives the label instead, for a step that must carry one
+  label through a rebuild (llama.cpp's `relabel.sh`). Only a valid stamp is accepted: the older
+  form is read, never written, since a new `<YYYYMMDD>.<seq>` label would rank below every stamp.
+- **`GPU_TUNED_LABEL_SEQ` is retired** and fails loudly if set, naming `GPU_TUNED_LABEL`, so a
+  script that still sets it is found rather than silently given a different label.
+- **Nothing reserves a label**, so two packagings of one repo, variant and toolkit in the same
+  minute would name the same tag. The release gates and `gpu_tuned_publish_release` refuse a
+  tag already on origin (`ReleaseRepo.tag_free`, failing closed when origin cannot be read);
+  package again for a new minute.
+- `gpu_tuned_label_text <label>` renders either form for a version suffix, and
+  `gpu_tuned_label_seq` still reads the older form's sequence (0 for a stamp).
 
 ### Previous rule (2026-09-18 to 2026-10-11), retired
 

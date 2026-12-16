@@ -13,12 +13,6 @@ def test_git_repo_output_none_on_failure(tmp_path: Path) -> None:
     assert GitRepo(tmp_path).output("rev-parse", "HEAD") is None
 
 
-def test_git_repo_head_date_is_utc(git_commit_at: Callable[[str], Path]) -> None:
-    # 20:30 on the 9th in UTC-8 is already the 10th in UTC.
-    repo = git_commit_at("2026-12-09T20:30:00-08:00")
-    assert GitRepo(repo).head_date() == "20261210"
-
-
 def test_git_repo_tag_names_remote_and_local(
     tmp_path: Path, git_commit_at: Callable[[str], Path]
 ) -> None:

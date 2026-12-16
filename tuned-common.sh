@@ -1412,25 +1412,26 @@ gpu_tuned_label_text() {
     fi
 }
 
-# gpu_tuned_allocate_date_label [dir] [remote] -- prints the label for a build of HEAD:
-# "<YYYYMMDD>" for the first build of that UTC date, "<YYYYMMDD>.<n>" after. The date is
-# HEAD's committer date in UTC (TZ=UTC, git's format-local: never the commit's own timezone or the wall
-# clock); the sequence is the lowest unused one among the tags in <remote>.
-# GPU_TUNED_LABEL_SEQ=<n> skips the lookup and uses n (a canonical integer): for dev builds
-# that will never be published (seq 0, no network) and for an offline override. Fails loudly,
-# never guesses, if the remote cannot be read and no override is given.
+# gpu_tuned_allocate_date_label [dir] [remote] -- prints the label for a build: the UTC clock now as one
+# 12-digit <YYYYMMDDhhmm> (24-hour clock), e.g. 202612152045. The label says when the binaries were built or
+# packaged (user decision 2026-12-15); it reads neither HEAD's date nor any tags, so it needs no network, and
+# [dir] and [remote] are accepted and not used. Allocate once per chain and record it: two calls a minute apart
+# give two labels. GPU_TUNED_LABEL=<YYYYMMDDhhmm> gives the label instead (a relabel passing one label through a
+# rebuild); the older <YYYYMMDD>[.<seq>] form is only read, never written. GPU_TUNED_LABEL_SEQ is retired and
+# fails loudly if set.
 # Python since 2026-12-11: tuned_common.shell_commands (allocate-date-label); the text above is its specification.
 gpu_tuned_allocate_date_label() {
-    # Passed on the call so an unexported GPU_TUNED_LABEL_SEQ still counts, as it did in bash.
-    GPU_TUNED_LABEL_SEQ="${GPU_TUNED_LABEL_SEQ:-}" _gpu_tuned_py allocate-date-label "${1:-.}" "${2:-origin}"
+    # Passed on the call so unexported overrides still count, as they did in bash.
+    GPU_TUNED_LABEL="${GPU_TUNED_LABEL:-}" GPU_TUNED_LABEL_SEQ="${GPU_TUNED_LABEL_SEQ:-}" \
+        _gpu_tuned_py allocate-date-label "${1:-.}" "${2:-origin}"
 }
 
 # gpu_tuned_build_local_version <variant> [dir] [remote] -- the complete tuned local-version
-# suffix for a build of HEAD: <variant>.cu<cuda>.<YYYYMMDD>[.<seq>], e.g. gb10.cu134.20261011.
+# suffix for a build: <variant>.cu<cuda>.<YYYYMMDDhhmm>, e.g. gb10.cu134.202612152045.
 # The one place a wheel script gets its label: <cuda> from the nvcc that will compile
-# (gpu_tuned_nvcc_compact, needs CUDA_HOME), date and sequence from gpu_tuned_allocate_date_label
-# (which reads <remote>'s tags; GPU_TUNED_LABEL_SEQ=<n> skips that, e.g. =0 for a dev build that
-# is never published), assembled by gpu_tuned_local_version_dated. Fails loudly at any step.
+# (gpu_tuned_nvcc_compact, needs CUDA_HOME), the UTC stamp from gpu_tuned_allocate_date_label
+# (GPU_TUNED_LABEL=<stamp> gives it), assembled by gpu_tuned_local_version_dated. [dir] and
+# [remote] are passed on and not used. Fails loudly at any step.
 gpu_tuned_build_local_version() {
     local variant="${1:-}" dir="${2:-.}" remote="${3:-origin}" cuda label
     cuda="$(gpu_tuned_nvcc_compact)" || return 1

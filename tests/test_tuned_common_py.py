@@ -1,5 +1,6 @@
 """Unit tests for the python/tuned_common package (the cross-platform port)."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -156,19 +157,41 @@ def test_release_label_native_tag_rejects_bad_version(version: str) -> None:
         )
 
 
+def test_release_label_allocate_is_the_utc_clock_not_head_date(
+    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = git_commit_at("2026-12-09T23:30:00-08:00")
+    monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
+    monkeypatch.delenv("GPU_TUNED_LABEL", raising=False)
+    now = datetime(2026, 12, 15, 12, 45, tzinfo=timezone(timedelta(hours=-8)))
+    label = ReleaseLabel.allocate(GitRepo(repo), now=now)
+    assert label == DateLabel.from_stamp("202612152045")
+    assert str(label) == "202612152045"
+
+
 def test_release_label_allocate_with_override(
     git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = git_commit_at("2026-12-09T23:30:00-08:00")
-    monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "2")
-    assert ReleaseLabel.allocate(GitRepo(repo)) == DateLabel("20261210", 2)
+    monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
+    monkeypatch.setenv("GPU_TUNED_LABEL", "202612150005")
+    assert ReleaseLabel.allocate(GitRepo(repo)) == DateLabel.from_stamp("202612150005")
 
 
-def test_release_label_allocate_without_remote_raises(
-    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("GPU_TUNED_LABEL_SEQ", "0"), ("GPU_TUNED_LABEL", "20261215.1")],
+)
+def test_release_label_allocate_refuses_sequence_overrides(
+    git_commit_at: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: str,
 ) -> None:
     repo = git_commit_at("2026-12-10T06:30:00-08:00")
     monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
+    monkeypatch.delenv("GPU_TUNED_LABEL", raising=False)
+    monkeypatch.setenv(name, value)
     with pytest.raises(ValueError):
         ReleaseLabel.allocate(GitRepo(repo))
 

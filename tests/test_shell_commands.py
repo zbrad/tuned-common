@@ -5,6 +5,7 @@ and 1 on a refusal, nothing on stdout when it refuses, and the error on stderr n
 the bash function. tests/test_common.sh runs the same cases through the bash functions.
 """
 
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from subprocess import run as run_process
@@ -50,6 +51,7 @@ def tagged(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
     )
     monkeypatch.chdir(work)
     monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
+    monkeypatch.delenv("GPU_TUNED_LABEL", raising=False)
     return work
 
 
@@ -171,69 +173,66 @@ def test_taken_date_labels_lists_remote_and_local_tags_sorted(
 def test_taken_date_labels_unreadable_remote_is_refused(
     run: RunFn, tagged: Path
 ) -> None:
-    """Never a fallback to local tags: rc 1, nothing on stdout, the override named."""
+    """Never a fallback to local tags: rc 1, nothing on stdout."""
     result = run("taken-date-labels", ".", "nowhere")
     assert (result.rc, result.out) == (1, "")
     assert "cannot read tags from remote 'nowhere'" in result.err
-    assert "GPU_TUNED_LABEL_SEQ" in result.err
 
 
-def test_allocate_date_label_first_build_is_bare_utc_date(
-    run: RunFn, tagged: Path
-) -> None:
-    """No tags yet: the UTC commit day, sequence 0, written bare."""
+def test_allocate_date_label_is_the_utc_clock_stamp(run: RunFn, tagged: Path) -> None:
+    """The label is the UTC minute of the call, 12 digits, whatever HEAD's date is."""
+    before = datetime.now(UTC).strftime("%Y%m%d%H%M")
     result = run("allocate-date-label")
-    assert (result.rc, result.out, result.err) == (0, "20261011\n", "")
+    after = datetime.now(UTC).strftime("%Y%m%d%H%M")
+    assert (result.rc, result.err) == (0, "")
+    assert before <= result.out.strip() <= after
+    assert len(result.out.strip()) == 12
 
 
-def test_allocate_date_label_takes_lowest_unused_sequence(
+def test_allocate_date_label_reads_no_tags_and_no_remote(
     run: RunFn, tagged: Path
 ) -> None:
-    """Published .0 and .1 for the day: the next build is .2; other days are ignored."""
+    """Published labels and an unreachable remote change nothing: no lookup is made."""
     _tag(tagged, "v0.29.1rc1.dev441+gabc.gb10.cu134.20261011")
-    _tag(tagged, "v0.29.1rc1.dev442+gdef.gb10.cu134.20261011.1")
-    _tag(tagged, "v0.29+gb10.cu134.20261010")
-    result = run("allocate-date-label", "", "")
-    assert (result.rc, result.out) == (0, "20261011.2\n")
-
-
-def test_allocate_date_label_unreadable_remote_is_refused(
-    run: RunFn, tagged: Path
-) -> None:
-    """An unreachable remote is a loud refusal naming the override, never a guess."""
     result = run("allocate-date-label", ".", "nowhere")
-    assert (result.rc, result.out) == (1, "")
-    assert result.err.startswith("ERROR: gpu_tuned_allocate_date_label: cannot read")
-    assert "GPU_TUNED_LABEL_SEQ" in result.err
+    assert result.rc == 0
+    assert len(result.out.strip()) == 12
 
 
-def test_allocate_date_label_override_works_offline(
+def test_allocate_date_label_override_gives_the_label(
     run: RunFn, tagged: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """GPU_TUNED_LABEL_SEQ skips the remote lookup; 0 is the bare date."""
-    monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "3")
-    assert run("allocate-date-label", ".", "nowhere").out == "20261011.3\n"
-    monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "0")
-    assert run("allocate-date-label", ".", "nowhere").out == "20261011\n"
+    """GPU_TUNED_LABEL=<stamp> is printed as given."""
+    monkeypatch.setenv("GPU_TUNED_LABEL", "202612152045")
+    assert run("allocate-date-label").out == "202612152045\n"
 
 
-def test_allocate_date_label_non_canonical_override_is_refused(
-    run: RunFn, tagged: Path, monkeypatch: MonkeyPatch
+@mark.parametrize("label", ["20261215.1", "20261215", "202612152460", "02612152045"])
+def test_allocate_date_label_override_not_a_stamp_is_refused(
+    run: RunFn, tagged: Path, monkeypatch: MonkeyPatch, label: str
 ) -> None:
-    """A zero-padded override is refused, not normalized."""
-    monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "01")
+    """The older form is read, never written; a bad time is refused, not normalized."""
+    monkeypatch.setenv("GPU_TUNED_LABEL", label)
     result = run("allocate-date-label")
     assert (result.rc, result.out) == (1, "")
-    assert "canonical integer" in result.err
+    assert "<YYYYMMDDhhmm>" in result.err
 
 
-def test_allocate_date_label_outside_a_repo_is_refused(
-    run: RunFn, tmp_path: Path
+def test_allocate_date_label_retired_sequence_override_is_refused(
+    run: RunFn, tagged: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """No HEAD to date: rc 1 and nothing on stdout."""
-    result = run("allocate-date-label", str(tmp_path))
+    """GPU_TUNED_LABEL_SEQ fails loudly and names its replacement, even at 0."""
+    monkeypatch.setenv("GPU_TUNED_LABEL_SEQ", "0")
+    result = run("allocate-date-label")
     assert (result.rc, result.out) == (1, "")
-    assert "HEAD commit date" in result.err
+    assert "GPU_TUNED_LABEL=" in result.err
+
+
+def test_allocate_date_label_needs_no_repo(run: RunFn, tmp_path: Path) -> None:
+    """The clock needs no HEAD: a directory outside any repo still gets a label."""
+    result = run("allocate-date-label", str(tmp_path))
+    assert result.rc == 0
+    assert len(result.out.strip()) == 12
 
 
 def test_run_unknown_command_is_usage_error(run: RunFn) -> None:

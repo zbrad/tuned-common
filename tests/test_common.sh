@@ -724,7 +724,7 @@ check "nvcc_compact: a missing nvcc is a loud error" 1 "is not an executable" "-
 check "nvcc_compact: unreadable nvcc output is a loud error, not an empty tag" 1 "cannot read a 'release X.Y'" "-" "${pre}; gpu_tuned_nvcc_compact '${nv}/broken'"
 rm -rf "${nv}"
 
-# --- allocator: HEAD date (UTC) and lowest unused sequence ---
+# --- allocator: the UTC clock stamp; next_seq and label_seq still read the older form ---
 al="$(mktemp -d)"
 (
     set -e; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -738,10 +738,11 @@ al="$(mktemp -d)"
 ) >/dev/null 2>&1
 aw="cd '${al}/w'"
 tag_remote() { git -C "${al}/w" tag "$1" && git -C "${al}/w" push -q origin "$1" >/dev/null 2>&1; }
-check "allocate date: UTC committer date, not the commit's own timezone" 0 "-" "^20261011$" "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label . nowhere"
-check "allocate date: the environment's TZ cannot change it" 0 "-" "^20261011$" "${pre}; ${aw}; TZ=Pacific/Auckland GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label . nowhere; TZ=America/Los_Angeles GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label . nowhere | head -1"
-check "allocate date: a repo with no commit is a loud error" 1 "cannot read a valid HEAD commit date" "-" "${pre}; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label '${al}/empty' nowhere"
-check "allocate date: takes a directory argument" 0 "-" "^20261011$" "${pre}; cd /; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label '${al}/w' nowhere"
+# The allocator is the UTC clock (2026-12-15): HEAD's date, tags and the remote play no part.
+clock_in_window='B="$(date -u +%Y%m%d%H%M)"; L="$(gpu_tuned_allocate_date_label . nowhere)"; A="$(date -u +%Y%m%d%H%M)"; [[ "${L}" =~ ^[1-9][0-9]{11}$ && ! "${L}" < "${B}" && ! "${L}" > "${A}" ]] && echo in-window'
+check "allocate: the UTC clock now, one 12-digit stamp, no remote read" 0 "-" "^in-window$" "${pre}; ${aw}; ${clock_in_window}"
+check "allocate: the environment's TZ cannot change it" 0 "-" "^in-window$" "${pre}; ${aw}; export TZ=Pacific/Auckland; ${clock_in_window}"
+check "allocate: needs no commit (a repo with none still gets a label)" 0 "-" "^[1-9][0-9]{11}$" "${pre}; gpu_tuned_allocate_date_label '${al}/empty' nowhere"
 check "next_seq: nothing taken -> 0" 0 "-" "^0$" "${pre}; printf '' | gpu_tuned_next_seq 20261011"
 check "next_seq: the bare date taken -> 1" 0 "-" "^1$" "${pre}; printf '20261011\n' | gpu_tuned_next_seq 20261011"
 check "next_seq: bare and .1 taken -> 2" 0 "-" "^2$" "${pre}; printf '20261011\n20261011.1\n' | gpu_tuned_next_seq 20261011"
@@ -750,41 +751,29 @@ check "next_seq: other dates and prefixes do not count" 0 "-" "^0$" "${pre}; pri
 check "next_seq: a bad date is refused" 1 "not a valid YYYYMMDD" "-" "${pre}; printf '' | gpu_tuned_next_seq 20261301"
 check "label_seq: bare date is 0, a suffix is its integer" 0 "-" "^0 3 12$" \
   "${pre}; echo \"\$(gpu_tuned_label_seq 20261011) \$(gpu_tuned_label_seq 20261011.3) \$(gpu_tuned_label_seq 20261011.12)\""
-check "allocate: first build of the date is the bare date" 0 "-" "^20261011$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
 tag_remote "v0.29.1rc1.dev441+gabc.gb10.cu134.20261011"
-check "allocate: a published wheel tag for that date makes the next one .1" 0 "-" "^20261011\\.1$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
-tag_remote "v0.29.1rc1.dev442+gdef.gb10.cu134.20261011.1"
-check "allocate: ... and then .2" 0 "-" "^20261011\\.2$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
-tag_remote "v0.7.0+gb10.cu134.tuning.62"; tag_remote "v0.20261011.0-gb10-cu134"; tag_remote "v1.2.3"; tag_remote "v0.29+gb10.cu134.20261010"
-check "allocate: legacy counter tags, native tags, plain versions and other dates are ignored" 0 "-" "^20261011\\.2$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
-git -C "${al}/w" tag -d "v0.29.1rc1.dev441+gabc.gb10.cu134.20261011" >/dev/null 2>&1
-check "allocate: tags on the REMOTE count even when the local tag is gone" 0 "-" "^20261011\\.2$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
-git -C "${al}/w" tag "v9+gb10.cu134.20261011.2"
-check "allocate: a LOCAL-only tag counts too (an unpushed release in progress): .2 exists only locally, so .3" 0 "-" "^20261011\\.3$" "${pre}; ${aw}; gpu_tuned_allocate_date_label"
-git -C "${al}/w" tag -d "v9+gb10.cu134.20261011.2" >/dev/null 2>&1
-check "allocate: an unreachable remote is a loud error naming the override, never a guess" 1 "cannot read tags from remote 'nowhere'.*GPU_TUNED_LABEL_SEQ" "-" \
-  "${pre}; ${aw}; gpu_tuned_allocate_date_label . nowhere"
-check "allocate: GPU_TUNED_LABEL_SEQ works offline and skips the lookup" 0 "-" "^20261011\\.3$" \
-  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=3 gpu_tuned_allocate_date_label . nowhere"
-check "allocate: an unexported GPU_TUNED_LABEL_SEQ set on its own line still counts" 0 "-" "^20261011\\.3$" \
-  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=3; gpu_tuned_allocate_date_label . nowhere"
-check "allocate: GPU_TUNED_LABEL_SEQ=0 is the bare date, even when it is taken (dev builds)" 0 "-" "^20261011$" \
-  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label . nowhere"
-check "allocate: a non-canonical GPU_TUNED_LABEL_SEQ is refused" 1 "canonical integer" "-" \
-  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=01 gpu_tuned_allocate_date_label"
-check "allocate: the result round-trips through local_version_dated and date_label" 0 "-" "^20261011\\.2$" \
-  "${pre}; ${aw}; L=\"\$(gpu_tuned_allocate_date_label)\"; V=\"\$(gpu_tuned_local_version_dated gb10 134 \"\${L%%.*}\" \"\$(gpu_tuned_label_seq \"\$L\")\")\"; gpu_tuned_date_label \"0.1+\${V}\""
+check "allocate: published tags change nothing" 0 "-" "^in-window$" "${pre}; ${aw}; ${clock_in_window}"
+check "allocate: GPU_TUNED_LABEL=<stamp> gives the label" 0 "-" "^202612152045$" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL=202612152045 gpu_tuned_allocate_date_label . nowhere"
+check "allocate: an unexported GPU_TUNED_LABEL set on its own line still counts" 0 "-" "^202612152045$" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL=202612152045; gpu_tuned_allocate_date_label . nowhere"
+check "allocate: GPU_TUNED_LABEL in the older <day>.<seq> form is refused (read, never written)" 1 "<YYYYMMDDhhmm>" "-" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL=20261215.1 gpu_tuned_allocate_date_label"
+check "allocate: GPU_TUNED_LABEL with an impossible time is refused" 1 "<YYYYMMDDhhmm>" "-" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL=202612152460 gpu_tuned_allocate_date_label"
+check "allocate: the retired GPU_TUNED_LABEL_SEQ fails loudly, naming GPU_TUNED_LABEL" 1 "retired.*GPU_TUNED_LABEL=" "-" \
+  "${pre}; ${aw}; GPU_TUNED_LABEL_SEQ=0 gpu_tuned_allocate_date_label"
+check "allocate: the result round-trips through label_text, local_version_dated and date_label" 0 "-" "^202612152045$" \
+  "${pre}; ${aw}; L=\"\$(GPU_TUNED_LABEL=202612152045 gpu_tuned_allocate_date_label)\"; V=\"\$(gpu_tuned_local_version_dated gb10 134 \"\${L%%.*}\" \"\$(gpu_tuned_label_seq \"\$L\")\")\"; gpu_tuned_date_label \"0.1+\${V}\""
 mkdir -p "${al}/cuda-13.4/bin"; printf '#!/bin/sh\nprintf "Cuda compilation tools, release 13.4, V13.4.48\\n"\n' > "${al}/cuda-13.4/bin/nvcc"; chmod +x "${al}/cuda-13.4/bin/nvcc"
-check "build_local_version: the whole suffix, from nvcc, HEAD's UTC date and the next free sequence" 0 "-" "^gb10\\.cu134\\.20261011\\.2$" \
-  "${pre}; ${aw}; CUDA_HOME='${al}/cuda-13.4' gpu_tuned_build_local_version gb10 ."
-check "build_local_version: GPU_TUNED_LABEL_SEQ=0 is the dev-build form, no lookup" 0 "-" "^gb10\\.cu134\\.20261011\\.0$" \
-  "${pre}; ${aw}; CUDA_HOME='${al}/cuda-13.4' GPU_TUNED_LABEL_SEQ=0 gpu_tuned_build_local_version gb10 . nowhere"
+check "build_local_version: the whole suffix, from nvcc and the UTC stamp" 0 "-" "^gb10\\.cu134\\.[1-9][0-9]{11}$" \
+  "${pre}; ${aw}; CUDA_HOME='${al}/cuda-13.4' gpu_tuned_build_local_version gb10 . nowhere"
+check "build_local_version: GPU_TUNED_LABEL gives the stamp" 0 "-" "^gb10\\.cu134\\.202612152045$" \
+  "${pre}; ${aw}; CUDA_HOME='${al}/cuda-13.4' GPU_TUNED_LABEL=202612152045 gpu_tuned_build_local_version gb10 ."
 check "build_local_version: no CUDA_HOME is a loud error" 1 "CUDA_HOME is not set" "-" \
   "${pre}; ${aw}; unset CUDA_HOME; gpu_tuned_build_local_version gb10 ."
-check "build_local_version: an unreadable remote is a loud error, not a guessed label" 1 "cannot read tags from remote" "-" \
-  "${pre}; ${aw}; CUDA_HOME='${al}/cuda-13.4' gpu_tuned_build_local_version gb10 . nowhere"
-check "build_local_version: its output is read back by gpu_tuned_date_label" 0 "-" "^20261011\\.2$" \
-  "${pre}; ${aw}; V=\"\$(CUDA_HOME='${al}/cuda-13.4' gpu_tuned_build_local_version gb10 .)\"; gpu_tuned_date_label \"0.1+\${V}\""
+check "build_local_version: its output is read back by gpu_tuned_date_label" 0 "-" "^202612152045$" \
+  "${pre}; ${aw}; V=\"\$(CUDA_HOME='${al}/cuda-13.4' GPU_TUNED_LABEL=202612152045 gpu_tuned_build_local_version gb10 .)\"; gpu_tuned_date_label \"0.1+\${V}\""
 rm -rf "${al}"
 
 # --- unique shared-object identities (rename + fail-closed gate + coexistence) ---

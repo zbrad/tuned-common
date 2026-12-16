@@ -4,10 +4,10 @@
   "purpose": "Reference snapshot of how each tracked upstream versions and tags its releases, side by side with what our tuned release would be named under the date scheme. Kept for form and structure: copy the shape, regenerate the values.",
   "status": "SNAPSHOT. Every tuned.expected block is SIMULATED (simulated=true): nothing here was published. The upstream facts were read on the as_of date and go stale quickly.",
   "scheme": {
-    "wheel_label": "<public version>+<variant>.cu<cuda>.<YYYYMMDD>[.<seq>]",
+    "wheel_label": "<public version>+<variant>.cu<cuda>.<YYYYMMDDhhmm> since 2026-12-15 (UTC stamp); this snapshot predates it and uses the older <YYYYMMDD>[.<seq>], which is still read",
     "wheel_example": "2.15.0+gb10.cu134.20260923",
-    "native_tag": "v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda>  (seq is always written, 0 for the first build, on tags and wheel versions since 2026-10-16)",
-    "label_date_source": "committer date (UTC) of the tuned HEAD commit, read with TZ=UTC and git's format-local (gpu_tuned_head_date), so rebuilding a commit reproduces its label; most repos' HEAD is from 2026-09-23 UTC",
+    "native_tag": "v<upstream version>-<YYYYMMDDhhmm>-<variant>-cu<cuda> since 2026-12-15; this snapshot uses the older v0.<YYYYMMDD>.<seq>-<variant>-cu<cuda> (seq always written since 2026-10-16), still read",
+    "label_date_source": "since 2026-12-15: the UTC clock when the label is allocated (gpu_tuned_allocate_date_label). When this snapshot was taken: the committer date (UTC) of the tuned HEAD commit, read with TZ=UTC and git's format-local, so rebuilding a commit reproduced its label; most repos' HEAD was from 2026-09-23 UTC",
     "reference": "docs/VERSIONING.md"
   },
   "provenance": {
