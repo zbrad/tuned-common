@@ -102,6 +102,7 @@ def test_gates_all_pass_for_a_good_release(release: _Release) -> None:
     assert all(passed for passed, _ in lines)
     assert [text for _, text in lines] == [
         "  ok:   tag carries a date label",
+        "  ok:   tag is not on origin yet",
         "  ok:   clean tracked tree",
         "  ok:   HEAD is on origin",
         "  ok:   full test suite passed, log newer than the build",
@@ -120,6 +121,15 @@ def test_gates_undated_tag_fails(release: _Release) -> None:
     """A tag without the date label."""
     assert _failures(release, tag="v1.0-gb10-cu134") == [
         "  FAIL: tag v1.0-gb10-cu134 carries no date label"
+    ]
+
+
+def test_gates_tag_already_on_origin_fails(release: _Release) -> None:
+    """The exact tag on origin: two packagings in one minute of one toolkit."""
+    release._git("tag", TAG)
+    release._git("push", "-q", "origin", TAG)
+    assert _failures(release) == [
+        f"  FAIL: tag {TAG} is already on origin, or origin cannot be read"
     ]
 
 

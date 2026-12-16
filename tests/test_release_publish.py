@@ -190,6 +190,48 @@ def test_pushed_unpushed_head_is_refused(checkout: _Checkout) -> None:
                                 "release tags the commit it names).")  # fmt: skip
 
 
+def test_tag_free_new_tag_passes(checkout: _Checkout) -> None:
+    """A tag origin does not have."""
+    passed, lines = ReleaseRepo.tag_free(TAG)
+    assert passed
+    assert lines == [(True, f"OK: tag {TAG} is not on origin yet")]
+
+
+def test_tag_free_tag_on_origin_is_refused(checkout: _Checkout) -> None:
+    """The exact name already on origin: a same-minute build of one toolkit."""
+    checkout.git("tag", TAG)
+    checkout.git("push", "-q", "origin", TAG)
+    passed, lines = ReleaseRepo.tag_free(TAG)
+    assert not passed
+    assert f"tag {TAG} is already on origin" in lines[0][1]
+
+
+def test_tag_free_local_only_tag_passes(checkout: _Checkout) -> None:
+    """Only origin's tags count: a local tag is what gh is about to push."""
+    checkout.git("tag", TAG)
+    assert ReleaseRepo.tag_free(TAG)[0]
+
+
+def test_tag_free_unreadable_origin_fails_closed(checkout: _Checkout) -> None:
+    """An origin that cannot be read never shows a tag free."""
+    checkout.git("remote", "set-url", "origin", str(checkout.repo / "nowhere.git"))
+    passed, lines = ReleaseRepo.tag_free(TAG)
+    assert not passed
+    assert "cannot read origin's tags" in lines[0][1]
+
+
+def test_publish_release_tag_on_origin_never_reaches_gh(checkout: _Checkout) -> None:
+    """publish_release stops at a taken tag, before gh runs."""
+    checkout.git("tag", TAG)
+    checkout.git("push", "-q", "origin", TAG)
+    gh = _RecordingGh()
+    publisher, said = _publisher(gh)
+    release = ["zbrad/x", TAG, "X 1.0", "n"]
+    assert not publisher.publish_release(release, [str(checkout.asset)], False, "")
+    assert gh.calls == []
+    assert "already on origin" in said[-1][1]
+
+
 def test_clean_tree_outside_a_checkout_names_pwd(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
