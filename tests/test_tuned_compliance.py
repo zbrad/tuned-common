@@ -597,6 +597,70 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
         and None,
         None,
     ),
+    (
+        "J5 .upstream marker makes it a fork",
+        "J5",
+        "FAIL",
+        lambda d: (F.put(d, ".upstream", "u\n"), F.put(d, "CLAUDE.md", "x\n")) and None,
+        None,
+    ),
+    (
+        "J7 not a fork is N/A",
+        "J7",
+        "N/A",
+        lambda d: F.put(d, ".github/w.yml", "x\n"),
+        None,
+    ),
+    (
+        "J7 fork without automation passes",
+        "J7",
+        "PASS",
+        lambda d: F.git(d, *UPSTREAM),
+        None,
+    ),
+    (
+        "J7 fork with a workflow fails",
+        "J7",
+        "FAIL",
+        lambda d: (F.git(d, *UPSTREAM), F.put(d, ".github/workflows/ci.yml", "x\n"))
+        and None,
+        None,
+    ),
+    (
+        "J7 marker repo with pre-commit config fails",
+        "J7",
+        "FAIL",
+        lambda d: (
+            F.put(d, ".upstream", "u\n"),
+            F.put(d, ".pre-commit-config.yaml", "x\n"),
+        )
+        and None,
+        None,
+    ),
+    (
+        "J7 fork with automation moved to advisory_github passes",
+        "J7",
+        "PASS",
+        lambda d: (
+            F.git(d, *UPSTREAM),
+            F.put(d, "advisory_github/.github/workflows/ci.yml", "x\n"),
+            F.put(d, "advisory_github/.buildkite/p.yml", "x\n"),
+            F.put(d, "rules_advisory/.github/copilot-instructions.md", "x\n"),
+        )
+        and None,
+        None,
+    ),
+    (
+        "J7 copilot instructions alone is J5's, not J7's",
+        "J7",
+        "PASS",
+        lambda d: (
+            F.git(d, *UPSTREAM),
+            F.put(d, ".github/copilot-instructions.md", "x\n"),
+        )
+        and None,
+        None,
+    ),
     ("J6 passes", "J6", "PASS", None, None),
     (
         "J6 tracked file under a root ignore rule fails",

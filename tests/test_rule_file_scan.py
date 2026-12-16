@@ -81,6 +81,32 @@ def test_here_names_loadable_files_and_returns_zero(
     assert "rules_advisory" not in out.split("\n")[1]
 
 
+def test_here_warns_for_a_marker_repo_without_upstream_remote(
+    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The tracked .upstream marker makes a repo count as a fork."""
+    _git(fork, "remote", "remove", "upstream")
+    (fork / ".upstream").write_text(
+        "https://github.com/other/x.git\n", encoding="utf-8"
+    )
+    assert RuleFileScan(paths).here(fork) == 0
+    assert "FORK RULE FILES: proj is a fork" in capsys.readouterr().out
+
+
+def test_fleet_counts_automation_without_marking_files(
+    clean_fork: Path,
+    tmp_path: Path,
+    paths: AgentRulePaths,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """auto=N is reported; automation alone does not make the fork FILES."""
+    (clean_fork / ".github").mkdir()
+    (clean_fork / ".github" / "ci.yml").write_text("x", encoding="utf-8")
+    _git(clean_fork, "add", ".github/ci.yml")
+    assert RuleFileScan(paths).fleet([str(tmp_path)]) == 0
+    assert "auto=1" in capsys.readouterr().out
+
+
 def test_here_is_silent_for_a_non_fork(
     fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -53,7 +53,7 @@ D2:native D3:native E1:wheel E2:native E3:any E4:any E5:any E6:any E7:any E8:any
 F2:native F3:native F4:wheel G1:any G2:any G3:any G4:any G5:native G6:native H1:native
 H2:native H3:native H4:any H5:native H6:native H7:any H8:native H9:wheel H10:wheel H11:any
 H12:any I1:native I2:native I3:native I4:native I5:native J1:any J2:any J3:any J4:any
-J5:any J6:any
+J5:any J6:any J7:any
 """
 # Patterns, translated from the bash tool's grep -E ([[:space:]] is \s).
 A4_RE = (
@@ -802,10 +802,14 @@ class TunedCompliance:
             return "FAIL", f"{len(hits)} hit(s): {self.first(hits, 2)}"
         return "PASS", "no real hostnames in tuned/ or docs/"
 
+    def from_upstream(self) -> bool:
+        """A fork (`upstream` remote) or a repo carrying the .upstream marker."""
+        return self.git.is_fork() or AgentRulePaths.has_upstream_marker(self.repo)
+
     def chk_J5(self) -> tuple[str, str]:
         """A fork tracks no agent rule file at a default-loaded path."""
-        if not self.git.is_fork():
-            return "N/A", "no upstream remote: not a fork"
+        if not self.from_upstream():
+            return "N/A", "no upstream remote or .upstream marker: not a fork"
         rules = AgentRulePaths.load()
         files = [
             f
@@ -815,6 +819,23 @@ class TunedCompliance:
         if files:
             return "FAIL", f"{len(files)} tracked at default paths: {self.first(files)}"
         return "PASS", "no agent rule file at a default-loaded path"
+
+    def chk_J7(self) -> tuple[str, str]:
+        """A fork tracks no upstream automation outside the quarantine homes."""
+        if not self.from_upstream():
+            return "N/A", "no upstream remote or .upstream marker: not a fork"
+        rules = AgentRulePaths.load()
+        files = [
+            f
+            for f in (self.git.output("ls-files") or "").splitlines()
+            if rules.is_automation(f)
+        ]
+        if files:
+            return "FAIL", (
+                f"{len(files)} upstream automation file(s) outside advisory_github/ "
+                "(dotfiles quarantine_instructions.py --apply): " + self.first(files)
+            )
+        return "PASS", "no upstream automation outside the quarantine homes"
 
     def chk_J6(self) -> tuple[str, str]:
         """No tracked file matches one of the repo's own .gitignore rules."""

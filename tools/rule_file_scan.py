@@ -1,7 +1,9 @@
 """tools/rule_file_scan.py --here [DIR] | --fleet [ROOT...] [--quiet]
 
 Finds upstream agent rule files (CLAUDE.md, AGENTS.md, .cursor/, ... see agent_rule_paths.py) sitting at
-default-loaded paths in a FORK (a repo with an `upstream` remote), outside rules_advisory/ and rules_local/.
+default-loaded paths in a FORK (a repo with an `upstream` remote, or one whose top level tracks the .upstream
+marker), outside the quarantine homes. --fleet also counts upstream automation (J7: .github/, CI configs,
+.pre-commit-config.yaml) as auto=N; that count alone does not mark a fork FILES.
 Names only: it never opens, cats or greps the contents of a rule file (git ls-files / git ls-tree).
 
   --here [DIR]    one repo (default: cwd). Silent when DIR is not a fork or is clean. Otherwise prints a
@@ -50,7 +52,7 @@ class RuleFileScan:
     def here(self, directory: Path) -> int:
         """Warn about one repo's loadable rule files; always 0."""
         top = GitRepo(directory).output("rev-parse", show_toplevel=True)
-        if top is None or not GitRepo(Path(top)).is_fork():
+        if top is None or not self.from_upstream(Path(top)):
             return 0
         files = self.files_in_tree(Path(top))
         if not files:
@@ -85,7 +87,7 @@ class RuleFileScan:
                 continue
             for repo in sorted(p for p in root.iterdir() if p.is_dir()):
                 git = GitRepo(repo)
-                if not (repo / ".git").exists() or not git.is_fork():
+                if not (repo / ".git").exists() or not self.from_upstream(repo):
                     continue
                 branch = git.current_branch() or "detached"
                 n_tree = len(self.files_in_tree(repo))
@@ -94,13 +96,24 @@ class RuleFileScan:
                 )
                 n_ref = str(len(self.files_in_ref(repo, ref))) if ref else "?"
                 state = "FILES" if n_tree > 0 or (ref and int(n_ref) > 0) else "ok"
+                n_auto = len(self.automation_in_tree(repo))
                 bad = bad or int(state == "FILES")
                 if not quiet or state == "FILES":
                     print(
                         f"{state:<6} {repo.name:<28} checked-out({branch})={n_tree}  "
-                        f"{ref or '(no origin/HEAD)'}={n_ref}"
+                        f"{ref or '(no origin/HEAD)'}={n_ref}  auto={n_auto}"
                     )
         return bad
+
+    @staticmethod
+    def from_upstream(top: Path) -> bool:
+        """A fork (`upstream` remote) or a repo carrying the .upstream marker."""
+        return GitRepo(top).is_fork() or AgentRulePaths.has_upstream_marker(top)
+
+    def automation_in_tree(self, repo: Path) -> list[str]:
+        """Tracked upstream automation outside the homes (J7)."""
+        listing = GitRepo(repo).output("ls-files") or ""
+        return [p for p in listing.splitlines() if self._paths.is_automation(p)]
 
     def files_in_tree(self, repo: Path) -> list[str]:
         """Loadable rule files in the working tree: tracked plus untracked, not ignored."""
