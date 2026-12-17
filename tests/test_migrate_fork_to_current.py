@@ -5,23 +5,22 @@ step runs dotfiles' real quarantine_instructions.py, so these skip without the d
 checkout ($DOTFILES_DIR, else ~/gh/dotfiles).
 """
 
-import json
-import os
-import subprocess
-import tempfile
+from json import loads
+from os import environ
+from subprocess import run
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Callable, Optional
 
-import pytest
+from pytest import CaptureFixture, MonkeyPatch, fixture, mark, raises
 
 from migrate_fork_to_current import MigrateForkToCurrent
 from tuned_common.fork_repo import QUARANTINE_TOOL, ForkRepo
 from tuned_common.gh_cli import GhCli
 from tuned_common.github_remote import GitHubRemote
 
-DOTFILES = Path(os.environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
-pytestmark = pytest.mark.skipif(
+DOTFILES = Path(environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
+pytestmark = mark.skipif(
     not (DOTFILES / QUARANTINE_TOOL).is_file(),
     reason=f"needs the dotfiles checkout ({DOTFILES / QUARANTINE_TOOL})",
 )
@@ -49,8 +48,8 @@ class StubGh(GhCli):
             return str(self.open_prs)
         path = argv[1]
         if "PATCH" in argv:
-            self.default = json.loads(stdin or "{}")["default_branch"]
-            subprocess.run(
+            self.default = loads(stdin or "{}")["default_branch"]
+            run(
                 ["git", "--git-dir", str(self.origin), "symbolic-ref", "HEAD"]
                 + [f"refs/heads/{self.default}"],
                 check=True,
@@ -58,7 +57,7 @@ class StubGh(GhCli):
             return self.default
         if "PUT" in argv:
             branch = path.split("/branches/")[1].removesuffix("/protection")
-            self.protection[branch] = json.loads(stdin or "{}")
+            self.protection[branch] = loads(stdin or "{}")
             return "https://api.github.com/protection"
         if path.endswith("/actions/permissions"):
             return "false"
@@ -88,7 +87,7 @@ class Fork:
 
     def git(self, *args: str, at: Optional[Path] = None) -> str:
         """git in the clone (or <at>); its stdout."""
-        return subprocess.run(
+        return run(
             ["git", "-C", str(at or self.path), *args],
             check=True,
             capture_output=True,
@@ -97,7 +96,7 @@ class Fork:
 
     def origin_git(self, *args: str) -> CompletedProcess[str]:
         """git on the bare origin, not checked."""
-        return subprocess.run(
+        return run(
             ["git", "--git-dir", str(self.origin), *args],
             capture_output=True,
             text=True,
@@ -114,11 +113,11 @@ class Fork:
         return MigrateForkToCurrent.main(argv, self.gh)
 
 
-@pytest.fixture
-def make_fork(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Fork]:
+@fixture
+def make_fork(tmp_path: Path, monkeypatch: MonkeyPatch) -> Callable[..., Fork]:
     """Returns make(name, open_prs=0) -> Fork, all sharing one upstream."""
     monkeypatch.setenv("DOTFILES_DIR", str(DOTFILES))
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # the scratch worktree
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))  # the scratch worktree
     # The remotes are local paths; GitHub names for them (test_fork_repo covers the
     # parsing and the parent check this feeds).
     owners = {"origin": "zbrad", "upstream": "rapidsai"}
@@ -134,17 +133,13 @@ def make_fork(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
         monkeypatch.setenv(f"GIT_{key}_EMAIL", "t@t")
     upstream = tmp_path / "up.git"
     seed = tmp_path / "seed"
-    subprocess.run(
-        ["git", "init", "-q", "--bare", "-b", "main", str(upstream)], check=True
-    )
-    subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+    run(["git", "init", "-q", "--bare", "-b", "main", str(upstream)], check=True)
+    run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
     (seed / "README.md").write_text("# Proj\nbody\n")
     (seed / "CLAUDE.md").write_text("upstream-rules\n")
     for args in (["add", "-A"], ["commit", "-qm", "c1"]):
-        subprocess.run(["git", "-C", str(seed), *args], check=True)
-    subprocess.run(
-        ["git", "-C", str(seed), "push", "-q", str(upstream), "main"], check=True
-    )
+        run(["git", "-C", str(seed), *args], check=True)
+    run(["git", "-C", str(seed), "push", "-q", str(upstream), "main"], check=True)
 
     def make(name: str, open_prs: int = 0) -> Fork:
         return Fork(tmp_path, upstream, name, open_prs)
@@ -153,7 +148,7 @@ def make_fork(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
 
 
 def test_migrate_dry_run_changes_nothing(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("a")
     assert fork.migrate() == 0
@@ -163,7 +158,7 @@ def test_migrate_dry_run_changes_nothing(
 
 
 def test_migrate_apply_builds_pushes_and_protects(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("a")
     assert fork.migrate("--apply") == 0
@@ -201,7 +196,7 @@ def test_migrate_apply_current_quarantined_with_notice_on_mirror(
 
 
 def test_migrate_apply_again_is_harmless(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("a")
     assert fork.migrate("--apply") == 0
@@ -217,7 +212,7 @@ def test_migrate_retire_old_deletes_main_on_origin_and_locally(
     fork = make_fork("a")
     assert fork.migrate("--apply", "--retire-old") == 0
     assert fork.heads() == ["current", "upstream_mirror"]
-    local = subprocess.run(
+    local = run(
         ["git", "-C", str(fork.path), "rev-parse", "-q", "--verify", "refs/heads/main"],
         capture_output=True,
     )
@@ -225,7 +220,7 @@ def test_migrate_retire_old_deletes_main_on_origin_and_locally(
 
 
 def test_migrate_retire_old_refused_while_pr_open(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("b", open_prs=2)
     assert fork.migrate("--apply", "--retire-old") == 2
@@ -234,7 +229,7 @@ def test_migrate_retire_old_refused_while_pr_open(
 
 
 def test_migrate_retire_old_refused_when_old_branch_ahead(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("c")
     fork.git("checkout", "-q", "main")
@@ -249,8 +244,8 @@ def test_migrate_retire_old_refused_when_old_branch_ahead(
 
 def test_migrate_refused_without_dotfiles_before_any_change(
     make_fork: Callable[..., Fork],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    monkeypatch: MonkeyPatch,
+    capsys: CaptureFixture[str],
 ) -> None:
     fork = make_fork("d")
     monkeypatch.delenv("DOTFILES_DIR")
@@ -268,15 +263,15 @@ def test_migrate_dirty_tree_untouched(make_fork: Callable[..., Fork]) -> None:
 
 
 def test_migrate_unknown_option_is_usage_error(
-    capsys: pytest.CaptureFixture[str],
+    capsys: CaptureFixture[str],
 ) -> None:
     assert MigrateForkToCurrent.main(["--bogus"]) == 1
     assert "unknown option '--bogus'" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("failing", ["PATCH", "PUT"])
+@mark.parametrize("failing", ["PATCH", "PUT"])
 def test_migrate_apply_refused_when_github_write_fails(
-    make_fork: Callable[..., Fork], failing: str, capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], failing: str, capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("f")
     fork.gh.fail = failing
@@ -286,7 +281,7 @@ def test_migrate_apply_refused_when_github_write_fails(
 
 
 def test_migrate_refused_when_github_unreadable(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("g")
     fork.gh.fail = "--jq=.default_branch"
@@ -296,7 +291,7 @@ def test_migrate_refused_when_github_unreadable(
 
 
 def test_migrate_retire_old_refused_when_fetch_fails(
-    make_fork: Callable[..., Fork], capsys: pytest.CaptureFixture[str]
+    make_fork: Callable[..., Fork], capsys: CaptureFixture[str]
 ) -> None:
     fork = make_fork("h")
     assert fork.migrate("--apply") == 0
@@ -305,7 +300,7 @@ def test_migrate_retire_old_refused_when_fetch_fails(
     tool = MigrateForkToCurrent(fork.path, "main", True, fork.gh)
     tool.slug = "zbrad/h"
     tool.remote_heads = {"main", "current", "upstream_mirror"}
-    with pytest.raises(Exception, match="cannot fetch origin/main"):
+    with raises(Exception, match="cannot fetch origin/main"):
         tool.retire_old()
     assert "main" in fork.heads()
 

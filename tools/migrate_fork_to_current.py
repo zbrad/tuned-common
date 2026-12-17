@@ -27,7 +27,7 @@ Python port of migrate-fork-to-current.sh (2026-12-11), so it also runs on Windo
 """
 
 import sys
-import tempfile
+from tempfile import mkdtemp
 from pathlib import Path
 from typing import Optional
 
@@ -347,7 +347,7 @@ class MigrateForkToCurrent:
     def build_current(self) -> None:
         """current = upstream_mirror + quarantine + fork notice, in a scratch tree."""
         assert self.tool is not None  # check() found it
-        scratch = Path(tempfile.mkdtemp(prefix="migrate-fork-"))
+        scratch = Path(mkdtemp(prefix="migrate-fork-"))
         worktree = scratch / "w"
         try:
             added = self.git.output(
