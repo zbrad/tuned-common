@@ -4,7 +4,7 @@ The public_url answers are what tuned-common.sh's gpu_tuned_public_repo_url prin
 the same input on a Linux node, 2026-12-11 (bash, tuned-common 368713a).
 """
 
-import pytest
+from pytest import mark
 
 from tuned_common.github_remote import GitHubRemote
 
@@ -26,12 +26,12 @@ BASH_ANSWERS = [
 ]
 
 
-@pytest.mark.parametrize("remote_url,want", BASH_ANSWERS)
+@mark.parametrize("remote_url,want", BASH_ANSWERS)
 def test_public_url_matches_bash(remote_url: str, want: str) -> None:
     assert GitHubRemote.public_url(remote_url) == want
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "remote_url",
     [
         "git@github.com:zbrad/vllm.git",
@@ -46,7 +46,7 @@ def test_parse_github_forms(remote_url: str) -> None:
     assert remote.url == "https://github.com/zbrad/vllm"
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "remote_url",
     [
         "git@gitlab.com:grp/proj.git",
