@@ -143,7 +143,12 @@ class ignored_tracked:
         return found
 
     def is_ignored(self, path: str) -> bool:
-        """True when a repo ignore rule matches <path> (a directory ends in /)."""
+        """True when an ignore rule excludes <path>, a file or directory on disk.
+
+        No trailing slash: with one, check-ignore matches "/data/*" against the
+        directory data/ itself even when "!/data" re-includes it (open-webui's
+        backend/.gitignore); without one, git looks at the path on disk.
+        """
         done = run(
             ["git", "-C", str(self.repo), "check-ignore", "-q", "--no-index", path],
             capture_output=True,
@@ -299,7 +304,7 @@ class ignored_tracked:
         target, slash = hit.path, ""
         for depth in range(len(source.parts) - 1, len(parts) - 1):
             ancestor = "/".join(parts[: depth + 1])
-            if self.is_ignored(f"{ancestor}/"):
+            if self.is_ignored(ancestor):
                 target, slash = ancestor, "/"
                 break
         return source, f"!/{PurePosixPath(target).relative_to(source.parent)}{slash}"

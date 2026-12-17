@@ -133,6 +133,21 @@ class TestIgnoredTracked:
         assert (repo.path / "bench/run.log").is_file()
         assert "Not reviewed" in repo.git("log", "-1", "--format=%B")
 
+    def test_keep_under_a_reincluded_directory_negates_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        # open-webui backend/.gitignore: the directory is re-included, its contents
+        # are not, so the negation must name the file, not the directory.
+        repo = Repo(tmp_path / "w")
+        repo.write("backend/.gitignore", "!/data\n/data/*\n")
+        repo.write("backend/data/readme.txt", "r")
+        repo.git("add", "-f", "-A")
+        repo.git("commit", "-qm", "data")
+        keep = ["--keep", "backend/data/readme.txt", *self.KEEP]
+        assert repo.tool("--apply", "--unreviewed", *keep) == 0
+        lines = (repo.path / "backend/.gitignore").read_text().splitlines()
+        assert lines[-1] == "!/data/readme.txt" and repo.j6() == []
+
     def test_keep_of_an_unlisted_file_refuses(self, repo: Repo) -> None:
         assert repo.tool("--keep", "keep.txt") == 2
 
