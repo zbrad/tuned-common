@@ -1,6 +1,6 @@
 """Unit tests for tuned_common.git_repo (GitRepo)."""
 
-import subprocess
+from subprocess import run
 from pathlib import Path
 from typing import Callable
 
@@ -19,13 +19,11 @@ def test_git_repo_tag_names_remote_and_local(
     repo = git_commit_at("2026-12-10T06:30:00-08:00")
     remote = GitFixture.init(tmp_path / "remote.git", bare=True)
     git = ["git", "-C", str(repo)]
-    subprocess.run([*git, "remote", "add", "origin", str(remote)], check=True)
-    subprocess.run(
-        [*git, "tag", "-a", "-m", "r", "v1.0.0-20261210.0-gb10-cu134"], check=True
-    )
-    subprocess.run([*git, "push", "-q", "origin", "--tags"], check=True)
-    subprocess.run([*git, "tag", "-d", "v1.0.0-20261210.0-gb10-cu134"], check=True)
-    subprocess.run([*git, "tag", "local-only"], check=True)
+    run([*git, "remote", "add", "origin", str(remote)], check=True)
+    run([*git, "tag", "-a", "-m", "r", "v1.0.0-20261210.0-gb10-cu134"], check=True)
+    run([*git, "push", "-q", "origin", "--tags"], check=True)
+    run([*git, "tag", "-d", "v1.0.0-20261210.0-gb10-cu134"], check=True)
+    run([*git, "tag", "local-only"], check=True)
     assert GitRepo(repo).tag_names() == {"v1.0.0-20261210.0-gb10-cu134", "local-only"}
 
 
@@ -64,7 +62,7 @@ def test_git_repo_log_record_none_for_unknown_rev(
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
 def test_git_repo_is_fork_needs_upstream(
@@ -94,10 +92,10 @@ def test_git_repo_remote_default_branch_local_ref_then_remote(
     seed = git_commit_at("2026-12-10T06:30:00-08:00")
     _git(seed, "branch", "-M", "trunk")
     up = tmp_path / "up.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(up)], check=True)
+    run(["git", "clone", "-q", "--bare", str(seed), str(up)], check=True)
     # A clone records upstream/HEAD locally.
     cloned = tmp_path / "cloned"
-    subprocess.run(["git", "clone", "-q", "-o", "upstream", str(up), str(cloned)])
+    run(["git", "clone", "-q", "-o", "upstream", str(up), str(cloned)])
     assert GitRepo(cloned).remote_default_branch("upstream") == "trunk"
     # `git remote add` does not; then the remote's own HEAD is read.
     added = GitFixture.init(tmp_path / "added")
