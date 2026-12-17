@@ -1,16 +1,16 @@
 """Tests for nccl_pip_cuda_survey.NcclPipCudaSurvey: fabricated wheels, no network."""
 
-import zipfile
+from zipfile import ZipFile
 from pathlib import Path
 from typing import Optional
 
-import pytest
+from pytest import CaptureFixture
 from nccl_pip_cuda_survey import NO_STRING, NcclPipCudaSurvey
 
 
 def make_wheel(path: Path, members: dict[str, bytes]) -> Path:
     """A zip at `path` holding `members`."""
-    with zipfile.ZipFile(path, "w") as z:
+    with ZipFile(path, "w") as z:
         for name, data in members.items():
             z.writestr(name, data)
     return path
@@ -59,9 +59,7 @@ def test_line_deletes_wheel_after_reading(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_main_download_failed(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_main_download_failed(tmp_path: Path, capsys: CaptureFixture[str]) -> None:
     """A failed download prints one line and the survey goes on."""
     rc = FakeDownload.main(["python3", str(tmp_path / "w"), "bad", "2.27.7"])
     out = capsys.readouterr().out.splitlines()
@@ -70,9 +68,7 @@ def test_main_download_failed(
     assert out[1].startswith("2.27.7 nvidia_nccl_cu13-2.27.7-")
 
 
-def test_main_missing_interpreter(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_main_missing_interpreter(tmp_path: Path, capsys: CaptureFixture[str]) -> None:
     """An interpreter that does not exist is a usage error, not a traceback."""
     assert (
         NcclPipCudaSurvey.main([str(tmp_path / "nope"), str(tmp_path), "2.27.7"]) == 2
@@ -80,7 +76,7 @@ def test_main_missing_interpreter(
     assert "no interpreter" in capsys.readouterr().err
 
 
-def test_main_usage_too_few_args(capsys: pytest.CaptureFixture[str]) -> None:
+def test_main_usage_too_few_args(capsys: CaptureFixture[str]) -> None:
     """Fewer than two arguments is a usage error."""
     assert NcclPipCudaSurvey.main(["python3"]) == 2
     assert "usage:" in capsys.readouterr().err

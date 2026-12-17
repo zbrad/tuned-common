@@ -9,15 +9,15 @@ picks the platform tag). Output, one line per version: "<version> <wheel> <strin
 Python port of nccl_pip_cuda_survey.sh (2026-12-11), so it also runs on Windows.
 """
 
-import re
-import shutil
+from re import compile as re_compile
+from shutil import which
 import sys
-import zipfile
+from zipfile import ZipFile
 from pathlib import Path
 from subprocess import DEVNULL, run
 from typing import Optional
 
-VERSION_RE = re.compile(rb"NCCL version [0-9.]+\+cuda[0-9.]+")
+VERSION_RE = re_compile(rb"NCCL version [0-9.]+\+cuda[0-9.]+")
 NO_STRING = "no-version-string"
 USAGE = "usage: nccl_pip_cuda_survey.py <python> <work-dir> <version>..."
 
@@ -36,7 +36,7 @@ class NcclPipCudaSurvey:
         if len(argv) < 2:
             print(USAGE, file=sys.stderr)
             return 2
-        if shutil.which(argv[0]) is None:
+        if which(argv[0]) is None:
             print(f"error: no interpreter at {argv[0]}", file=sys.stderr)
             return 2
         survey = cls(argv[0], Path(argv[1]))
@@ -58,7 +58,7 @@ class NcclPipCudaSurvey:
     @staticmethod
     def version_string(wheel: Path) -> str:
         """The "NCCL version X+cudaY" string in the wheel's libnccl.so.2."""
-        with zipfile.ZipFile(wheel) as z:
+        with ZipFile(wheel) as z:
             names = [n for n in z.namelist() if n.endswith("libnccl.so.2")]
             if not names:
                 return NO_STRING
