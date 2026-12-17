@@ -7,6 +7,9 @@ The cases tests/test_upstream_sync.sh ran against upstream-sync.sh. Upstream his
   rel-9:   M5 + drops the fork's marker line (clean merge, silent loss) [v9.0.0]
   rel-8:   M5 + edits the line the fork edits (a conflict)              [v8.0.0]
   rel-7:   M5 + CLAUDE.md and .claude/skills/s/SKILL.md                 [v7.0.0]
+  rel-6:   M5 + .gitignore *.log + tracked bench/a.log                  [v6.0.0]
+           then a.log edited + new bench/b.log                          [v6.1.0]
+  rel-6d:  v6.0.0 + bench/a.log deleted                                 [v6.2.0]
 so the v1.1.0+ tags are on release branches, not ancestors of main. Merges run dotfiles'
 real quarantine_instructions.py; those tests skip without the dotfiles checkout.
 """
@@ -123,6 +126,18 @@ def upstream(tmp_path_factory: pytest.TempPathFactory) -> Upstream:
         Git.run(seed, "add", "-f", "CLAUDE.md")
         Git.commit_file(seed, ".claude/skills/s/SKILL.md", "up\n", "R7 agent files")
         Git.run(seed, "tag", "v7.0.0")
+        Git.run(seed, "checkout", "-q", "-b", "rel-6", m5)
+        Git.commit_file(seed, ".gitignore", "*.log\n", "R6 ignore logs")
+        Git.commit_file(seed, "bench/a.log", "a1\na2\na3\na4\na5\n", "R6 a.log")
+        Git.run(seed, "tag", "v6.0.0")
+        Git.run(seed, "checkout", "-q", "-b", "rel-6d")
+        Git.run(seed, "rm", "-q", "bench/a.log")
+        Git.run(seed, "commit", "-qm", "R6d drop a.log")
+        Git.run(seed, "tag", "v6.2.0")
+        Git.run(seed, "checkout", "-q", "rel-6")
+        Git.commit_file(seed, "bench/a.log", "a1\na2\na3\na4\na5\na6\n", "R6.1")
+        Git.commit_file(seed, "bench/b.log", "b\n", "R6.1 b.log")
+        Git.run(seed, "tag", "v6.1.0")
         Git.run(seed, "push", "-q", str(up), "--all")
         Git.run(seed, "push", "-q", str(up), "--tags")
     finally:
@@ -746,3 +761,55 @@ def test_j5_merge_apply_without_dotfiles_refused_before_merging(
     assert rc == 2 and "DOTFILES_DIR is not set" in err
     assert fork.git("rev-parse", "HEAD") == fork.git("rev-parse", "tuned-builds")
     assert not fork.backups()
+
+
+# ---- tracked files a .gitignore matches (J6) ----------------------------------
+
+
+@needs_dotfiles
+def test_j6_merge_moves_ignored_files_in_own_commit(
+    new_fork: Callable[..., Fork], sync: Callable[..., Result]
+) -> None:
+    fork = new_fork("i1", "v1.2.0")
+    rc, out, err = sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")
+    assert rc == 0 and "fixed 1 file(s) in one commit" in out, err
+    assert "REVIEW before release" in err
+    assert (fork.path / "ignored_tracked/bench/a.log").is_file()
+    assert not (fork.path / "bench").exists()
+    assert fork.git("ls-files", "-ci", "--exclude-per-directory=.gitignore") == ""
+    assert "Not reviewed" in fork.git("log", "-1", "--format=%B")
+    assert fork.git("status", "--porcelain") == ""
+
+
+@needs_dotfiles
+def test_j6_next_merge_carries_edits_into_moved_copy(
+    new_fork: Callable[..., Fork], sync: Callable[..., Result]
+) -> None:
+    fork = new_fork("i2", "v1.2.0")
+    assert sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")[0] == 0
+    rc, out, err = sync(fork, "merge", "--tag", "v6.1.0", *DB, "--apply")
+    assert rc == 0 and "fixed 1 file(s) in one commit" in out, err
+    moved = (fork.path / "ignored_tracked/bench/a.log").read_text()
+    assert moved.endswith("a6\n") and not (fork.path / "bench/a.log").exists()
+    assert (fork.path / "ignored_tracked/bench/b.log").is_file()
+    assert fork.git("ls-files", "-ci", "--exclude-per-directory=.gitignore") == ""
+
+
+@needs_dotfiles
+def test_j6_upstream_delete_of_moved_file_conflicts(
+    new_fork: Callable[..., Fork], sync: Callable[..., Result]
+) -> None:
+    # Not settled by the merge yet: a rename/delete conflict stops for review.
+    fork = new_fork("i3", "v1.2.0")
+    assert sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")[0] == 0
+    rc, _, err = sync(fork, "merge", "--tag", "v6.2.0", *DB, "--apply")
+    assert rc == 3 and "ignored_tracked/bench/a.log" in err and fork.merging()
+
+
+@needs_dotfiles
+def test_j6_merge_bringing_none_adds_no_commit(
+    new_fork: Callable[..., Fork], sync: Callable[..., Result]
+) -> None:
+    fork = new_fork("i4", "v1.2.0")
+    rc, out, _ = sync(fork, "merge", "--tag", "v7.0.0", *DB, "--apply")
+    assert rc == 0 and "J6: no tracked file matches" in out

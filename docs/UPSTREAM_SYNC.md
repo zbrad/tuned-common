@@ -106,12 +106,19 @@ $T merge --repo ~/gh/<repo> --tag vX.Y.Z --apply
 ```
 
 `merge --apply` does, in order: refuses unless the tree is clean and you are on the tuned
-branch; creates `tuned-builds-backup-<date>`; `git merge --no-ff --no-commit <tag>`; checks the
-fork markers; commits only if they pass. It then runs the dotfiles repo's
-`common/quarantine-instructions.sh --apply` on the result, which moves any agent rule file the
-merge brought back to `rules_advisory/` or `rules_local/` in a commit of its own (J5). That script
-is a hard dependency: `merge --apply` exits 2 before changing anything if `DOTFILES_DIR` is unset
-or the script is missing. It then prints the stamp base, which reads
+branch; creates `tuned-builds-backup-<date>`; `git merge --no-ff --no-commit <tag>` with
+`merge.directoryRenames=false` (so a new upstream file in a directory the fork moved whole lands
+at its upstream path instead of raising a "file location" conflict; edits still follow moved
+files); checks the fork markers; commits only if they pass. It then runs the dotfiles repo's
+`common/quarantine_instructions.py --apply` on the result, which moves any agent rule file or
+upstream automation the merge brought back to `rules_advisory/`, `rules_local/` or
+`advisory_github/` in a commit of its own (J5, J7). That script is a hard dependency:
+`merge --apply` exits 2 before changing anything if `DOTFILES_DIR` is unset or the script is
+missing. Next, `tools/ignored_tracked.py --apply --unreviewed` moves any tracked file that now
+matches one of the repo's own `.gitignore` rules to `ignored_tracked/`, in a commit of its own
+(J6), and asks for a review before release: a file a build or import reads by path goes back with
+`--keep PATH`. An upstream delete of a file the fork moved is a rename/delete conflict and stops
+the merge for review (exit 3). It then prints the stamp base, which reads
 `nearest <tag>+0` because the upstream ref is now the tag itself. It never pushes.
 
 ### Branches of a quarantined fork (decided 2026-10-21)

@@ -16,7 +16,9 @@ else here pushes, forces, or deletes.
                 Dry run unless --apply. For the first quarantine of a branch that
                 already contains upstream.
   merge         merge a named upstream tag (--tag) or an upstream-main commit (--pin)
-                into the tuned branch. Dry run unless --apply.
+                into the tuned branch. Dry run unless --apply. After the merge commit:
+                the agent rule files (J5), then tracked files a .gitignore matches (J6,
+                tools/ignored_tracked.py, unreviewed), each in a commit of its own.
 
 Options:
   --repo DIR              repo to act on (default: current directory)
@@ -58,6 +60,7 @@ from pathlib import Path
 from typing import Optional
 
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
+from ignored_tracked import ignored_tracked
 from tuned_common.fork_repo import ForkRepo
 from tuned_common.gh_cli import GhCli
 from tuned_common.git_repo import GitRepo
@@ -598,8 +601,18 @@ class UpstreamSync:
         if not pre or self.git.output("branch", backup, pre) is None:
             raise _Stop(2, f"cannot create the backup branch {backup}; nothing merged")
         print(f"== merge   (backup branch: {backup} at {self.short(pre)})")
+        # No directory-rename detection: a fork that moved a whole directory into a
+        # quarantine home (bench/ -> ignored_tracked/bench/, .github/ ->
+        # advisory_github/.github/) would otherwise see each new upstream file there
+        # as a "file location" conflict. A new file lands at its upstream path and
+        # the J5/J7 and J6 tools move it; edits still follow moved files.
         code, merge_out = self.git_text(
-            "merge", "--no-ff", "--no-commit", self.target_ref
+            "-c",
+            "merge.directoryRenames=false",
+            "merge",
+            "--no-ff",
+            "--no-commit",
+            self.target_ref,
         )
         if code != 0:
             self.merge_failed(backup, merge_out)
@@ -643,6 +656,7 @@ class UpstreamSync:
             raise _Stop(2, "git commit of the merge failed; the merge is left staged")
         print(f"== merged {self.target_label} as {self.short('HEAD')}. Not pushed.")
         self.relocate_agent_rules(self.target_ref)
+        self.remove_ignored_tracked()
         self.fork_notice()
         print(f"  stamp base would read: {self.stamp_base(self.target_ref)}")
 
@@ -695,6 +709,32 @@ class UpstreamSync:
                 "quarantine_instructions.py failed; the merge is committed, the agent "
                 "rule files are not moved",
             )
+
+    def remove_ignored_tracked(self) -> None:
+        """Move tracked files a merge left matching a repo .gitignore (J6), in a commit
+        of their own (tools/ignored_tracked.py --apply --unreviewed).
+
+        Upstream keeps adding files under its own ignore rules. Nobody has checked what
+        reads the new ones by path, so the commit says so and the run asks for a review
+        before release; one a build reads stays with --keep, by hand.
+        """
+        sys.stdout.flush()
+        fixer = ignored_tracked(self.git.path, self.branch, [])
+        if not fixer.listed():
+            print("  J6: no tracked file matches a repo .gitignore rule")
+            return
+        rc = fixer.run(apply=True, breaks=None, unreviewed=True)
+        if rc != 0:
+            raise _Stop(
+                2,
+                "ignored_tracked.py failed; the merge is committed, the J6 files are "
+                "not moved",
+            )
+        self.err(
+            "  REVIEW before release: the J6 commit moved files nobody has checked; "
+            "a file a build or import reads by path must go back with "
+            "'tools/ignored_tracked.py --keep PATH' (git revert the commit first)"
+        )
 
     def fork_notice(self) -> None:
         """The README fork notice (ForkRepo.ensure_fork_notice); refuse if it fails."""
