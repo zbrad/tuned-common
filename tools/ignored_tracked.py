@@ -36,9 +36,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from subprocess import run
-from sys import argv as sys_argv
-from sys import exit as sys_exit
-from sys import stderr
+import sys  # sys.stderr is read when printing, so pytest's capture sees it
 from typing import Optional
 
 HOME = "ignored_tracked"
@@ -87,7 +85,7 @@ class ignored_tracked:
         try:
             return tool.run(args.apply, args.breaks, args.unreviewed)
         except _Refused as why:
-            print(f"refusing: {why}", file=stderr)
+            print(f"refusing: {why}", file=sys.stderr)
             return 2
 
     @staticmethod
@@ -249,7 +247,7 @@ class ignored_tracked:
             print(
                 f"ERROR: committed {sha} on {branch}, but J6 still lists"
                 f" {len(left)} file(s), e.g. {left[0]}",
-                file=stderr,
+                file=sys.stderr,
             )
             return 2
         print(
@@ -381,4 +379,4 @@ class ignored_tracked:
 
 
 if __name__ == "__main__":
-    sys_exit(ignored_tracked.main(sys_argv[1:]))
+    sys.exit(ignored_tracked.main(sys.argv[1:]))
