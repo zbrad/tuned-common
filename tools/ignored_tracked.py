@@ -11,9 +11,11 @@ Each listed file is handled one of three ways:
   move     to ignored_tracked/<same relative path>, unchanged. ignored_tracked/.gitignore
            holds !* and !*/, since unanchored rules such as *.png still match the copy.
   keep     --keep PATH: stays where it is (code imports it, a build reads it by path)
-           and is un-ignored by a "!/<path>" line at the end of the .gitignore that
-           holds its rule. When the rule excludes a parent directory, the line names
-           that directory (git cannot re-include a file inside an excluded one).
+           and is un-ignored by a "!/<name>" line in a fork-owned .gitignore in its
+           own directory (the existing .gitignore there, or the rule's own file when
+           a new one would itself be ignored). When the rule excludes a parent
+           directory, the line names that directory instead (git cannot re-include a
+           file inside an excluded one), written in the directory above it.
   home     a file under rules_advisory/, rules_local/ or advisory_github/ stays in its
            quarantine home, and the home gets the same !* / !*/ .gitignore.
 
@@ -41,6 +43,11 @@ from typing import Optional
 
 HOME = "ignored_tracked"
 QUARANTINE_HOMES = ("rules_advisory", "rules_local", "advisory_github")
+FORK_IGNORE = (
+    "# Fork-owned: re-includes tracked files that upstream's ignore rules match,\n"
+    "# kept in place because something reads them by path (tuned-common\n"
+    "# tools/ignored_tracked.py --keep, requirement J6).\n"
+)
 REINCLUDE = (
     "# Re-include everything: the repo's own ignore rules (unanchored ones such as\n"
     "# *.png, or an exception that names the original path) must not hide these\n"
@@ -287,11 +294,16 @@ class ignored_tracked:
             self.git("add", "-f", "--", f"{home}/.gitignore")
 
     def negation(self, hit: Hit) -> tuple[PurePosixPath, str]:
-        """The .gitignore holding <hit>'s rule, and the negation line to append.
+        """The .gitignore to write <hit>'s negation into, and the line.
 
         git cannot re-include a file whose parent directory is excluded, so the line
         names the highest excluded ancestor when there is one (pytorch's qnnpack
         "deps/" rule and the vendored deps/clog/): that re-includes the directory.
+        The line goes into a fork-owned .gitignore in the directory holding what it
+        names, a file upstream never edits, so merges do not conflict on it (user,
+        2026-12-16). It goes into the existing .gitignore there instead, or into the
+        one holding the rule when the new file would itself be ignored (open-webui's
+        "/data/*" ignores everything in data/).
         """
         source = PurePosixPath(hit.source)
         if (
@@ -301,25 +313,31 @@ class ignored_tracked:
         ):
             raise _Refused(f"--keep {hit.path}: its rule is not in a repo .gitignore")
         parts = PurePosixPath(hit.path).parts
-        target, slash = hit.path, ""
+        target, slash = PurePosixPath(hit.path), ""
         for depth in range(len(source.parts) - 1, len(parts) - 1):
             ancestor = "/".join(parts[: depth + 1])
             if self.is_ignored(ancestor):
-                target, slash = ancestor, "/"
+                target, slash = PurePosixPath(ancestor), "/"
                 break
-        return source, f"!/{PurePosixPath(target).relative_to(source.parent)}{slash}"
+        home = target.parent / ".gitignore"
+        if not self.is_ignored(home.as_posix()):
+            return home, f"!/{target.name}{slash}"
+        return source, f"!/{target.relative_to(source.parent)}{slash}"
 
     def append_line(self, source: PurePosixPath, line: str) -> None:
-        """Append <line> to the .gitignore <source> unless it is there; stage it."""
+        """Append <line> to the .gitignore <source> unless it is there; stage it.
+
+        A new file starts with a comment saying why it exists.
+        """
         ignore = self.repo / source
-        text = ignore.read_text(encoding="utf-8")
+        text = ignore.read_text(encoding="utf-8") if ignore.exists() else FORK_IGNORE
         if line in text.splitlines():
             return
         if text and not text.endswith("\n"):
             text += "\n"
         text += f"{line}\n"
         ignore.write_text(text, encoding="utf-8", newline="\n")
-        self.git("add", "--", source.as_posix())
+        self.git("add", "-f", "--", source.as_posix())
 
     def remove_empty_parents(self, path: str) -> None:
         """Remove the directories <path> lived in, bottom up, while empty."""

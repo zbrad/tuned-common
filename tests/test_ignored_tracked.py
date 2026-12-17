@@ -126,11 +126,10 @@ class TestIgnoredTracked:
 
     def test_keep_of_a_file_rule_negates_the_file(self, repo: Repo) -> None:
         assert repo.tool("--apply", "--unreviewed", "--keep", "bench/run.log") == 0
-        assert (repo.path / ".gitignore").read_text().splitlines() == [
-            "*.log",
-            "!/bench/run.log",
-        ]
-        assert (repo.path / "bench/run.log").is_file()
+        assert (repo.path / ".gitignore").read_text() == "*.log\n"
+        bench = (repo.path / "bench/.gitignore").read_text()
+        assert bench.startswith("# Fork-owned") and bench.endswith("\n!/run.log\n")
+        assert (repo.path / "bench/run.log").is_file() and repo.j6() == []
         assert "Not reviewed" in repo.git("log", "-1", "--format=%B")
 
     def test_keep_under_a_reincluded_directory_negates_the_file(
