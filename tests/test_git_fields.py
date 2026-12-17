@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-import pytest
+from pytest import raises
 
 from tuned_common.commit_info import CommitInfo
 from tuned_common.git_fields import GitFields
@@ -26,10 +26,10 @@ def test_git_fields_parse_round_trips() -> None:
 
 
 def test_git_fields_parse_rejects_wrong_field_count() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         GitFields.parse(CommitInfo, "only-one-field")
 
 
 def test_git_fields_rejects_record_without_git_fields() -> None:
-    with pytest.raises(TypeError):
+    with raises(TypeError):
         GitFields.format_of(Plain)
