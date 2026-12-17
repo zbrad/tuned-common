@@ -1,6 +1,6 @@
 """Unit tests for tuned_common.gh_cli (GhCli), with gh replaced (no network)."""
 
-import json
+from json import loads
 from subprocess import CompletedProcess
 from typing import Optional
 
@@ -49,7 +49,7 @@ def test_gh_api_payload_sent_on_stdin() -> None:
         "--input",
         "-",
     ]
-    assert stdin is not None and json.loads(stdin) == body
+    assert stdin is not None and loads(stdin) == body
 
 
 def test_gh_lines_empty_on_failure_or_no_output() -> None:
