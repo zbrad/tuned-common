@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-import pytest
+from pytest import MonkeyPatch, mark, raises
 
 from tuned_common.build_jobs import BuildJobs
 from tuned_common.build_target import BuildTarget
@@ -26,17 +26,15 @@ def test_env_file_reads_quoted_and_bare(tmp_path: Path) -> None:
     assert EnvFile.read(f) == {"A": "z", "B": "cu134"}
 
 
-@pytest.mark.parametrize(
-    "line", ['A="$(id)"', "A=`id`", 'A="${B}"', "A=(x y)", "export A=1"]
-)
+@mark.parametrize("line", ['A="$(id)"', "A=`id`", 'A="${B}"', "A=(x y)", "export A=1"])
 def test_env_file_rejects_shell(tmp_path: Path, line: str) -> None:
     f = tmp_path / "a.env"
     f.write_text(line + "\n", encoding="utf-8")
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         EnvFile.read(f)
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "variant", ["gb10", "rtx40", "rtx50", "rtx40-win", "rtx50-win", "n1x-win"]
 )
 def test_device_spec_loads_every_shipped_device(variant: str) -> None:
@@ -54,24 +52,24 @@ def test_device_spec_rtx50_win_fields() -> None:
 
 
 def test_device_spec_unknown_variant_fails() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         DeviceSpec.load(DATA, "rtx99")
 
 
 def test_host_platform_refuses_other_os() -> None:
     other = "linux" if HostPlatform.os_name() == "windows" else "windows"
     d = DeviceSpec("x", HostPlatform.machine(), other, "120a", "x")
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         HostPlatform.assert_matches(d)
 
 
 def test_toolkit_select_requires_a_name() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ToolkitSpec.select(DATA, "rtx50", env={})
 
 
 def test_toolkit_select_unnamed_error_lists_no_override_files() -> None:
-    with pytest.raises(ValueError) as e:
+    with raises(ValueError) as e:
         ToolkitSpec.select(DATA, "gb10", env={})
     assert "rtx50-win-cu134" not in str(e.value), "an override file is not a toolkit"
 
@@ -81,7 +79,7 @@ def test_toolkit_select_by_version() -> None:
 
 
 def test_toolkit_select_conflicting_tag_and_version_fails() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ToolkitSpec.select(DATA, "rtx50", env={"CUDA_TAG": "cu134", "CUDA_VER": "13.5"})
 
 
@@ -98,13 +96,13 @@ def test_toolkit_select_linux_variant_keeps_base_home() -> None:
 
 
 def test_toolkit_select_rejects_other_cuda_home() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ToolkitSpec.select(
             DATA, "rtx50", env={"CUDA_TAG": "cu134", "CUDA_HOME": "/opt/cuda"}
         )
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "text,expected",
     [
         ("2.15.0+gb10.cu134.20261010.1", "20261010.1"),
@@ -149,16 +147,16 @@ def test_release_label_native_tag_bare_day_is_seq_zero() -> None:
     assert tag == "v0.20261210.0-gb10-cu135"
 
 
-@pytest.mark.parametrize("version", ["0", "1.2.3.4.5", "1.02"])
+@mark.parametrize("version", ["0", "1.2.3.4.5", "1.02"])
 def test_release_label_native_tag_rejects_bad_version(version: str) -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ReleaseLabel.native_tag(
             BuildTarget("gb10", "cu135"), DateLabel("20261210"), version
         )
 
 
 def test_release_label_allocate_is_the_utc_clock_not_head_date(
-    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+    git_commit_at: Callable[[str], Path], monkeypatch: MonkeyPatch
 ) -> None:
     repo = git_commit_at("2026-12-09T23:30:00-08:00")
     monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
@@ -170,7 +168,7 @@ def test_release_label_allocate_is_the_utc_clock_not_head_date(
 
 
 def test_release_label_allocate_with_override(
-    git_commit_at: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch
+    git_commit_at: Callable[[str], Path], monkeypatch: MonkeyPatch
 ) -> None:
     repo = git_commit_at("2026-12-09T23:30:00-08:00")
     monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
@@ -178,13 +176,13 @@ def test_release_label_allocate_with_override(
     assert ReleaseLabel.allocate(GitRepo(repo)) == DateLabel.from_stamp("202612150005")
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     ("name", "value"),
     [("GPU_TUNED_LABEL_SEQ", "0"), ("GPU_TUNED_LABEL", "20261215.1")],
 )
 def test_release_label_allocate_refuses_sequence_overrides(
     git_commit_at: Callable[[str], Path],
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
     name: str,
     value: str,
 ) -> None:
@@ -192,7 +190,7 @@ def test_release_label_allocate_refuses_sequence_overrides(
     monkeypatch.delenv("GPU_TUNED_LABEL_SEQ", raising=False)
     monkeypatch.delenv("GPU_TUNED_LABEL", raising=False)
     monkeypatch.setenv(name, value)
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ReleaseLabel.allocate(GitRepo(repo))
 
 
@@ -204,12 +202,12 @@ def test_release_label_taken_labels_ignores_unlabelled() -> None:
 
 def test_build_tree_claim_refuses_other_variant(tmp_path: Path) -> None:
     BuildTree(tmp_path, BuildTarget("rtx50-win", "cu134")).claim()
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         BuildTree(tmp_path, BuildTarget("rtx50", "cu134")).claim()
 
 
 def test_build_tree_rejects_long_cuda_tag(tmp_path: Path) -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         BuildTree(tmp_path, BuildTarget("gb10", "cu13456"))
 
 
@@ -220,9 +218,7 @@ def test_build_tree_out_dir_build_is_cmake(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "nproc,jobs", [(20, 17), (12, 7), (8, 5), (4, 2), (3, 1), (32, 29)]
-)
+@mark.parametrize("nproc,jobs", [(20, 17), (12, 7), (8, 5), (4, 2), (3, 1), (32, 29)])
 def test_build_jobs_default_largest_prime(nproc: int, jobs: int) -> None:
     assert BuildJobs.default(nproc) == jobs
 
@@ -245,7 +241,7 @@ def test_release_label_native_tag_with_stamp() -> None:
 
 
 def test_release_label_native_tag_v0_refuses_stamp() -> None:
-    with pytest.raises(ValueError):
+    with raises(ValueError):
         ReleaseLabel.native_tag(
             BuildTarget("gb10", "cu134"), DateLabel.parse("202612150530")
         )
