@@ -3,21 +3,21 @@
 They run the tool's classes directly, so they also run on Windows.
 """
 
-import subprocess
+from subprocess import run
 from pathlib import Path
 
-import pytest
+from pytest import CaptureFixture, fixture, mark
 from agent_rule_paths import AgentRulePaths
 from rule_file_scan import RuleFileScan
 
 
-@pytest.fixture
+@fixture
 def paths() -> AgentRulePaths:
     """The real definition from tools/agent_rule_paths.py."""
     return AgentRulePaths.load()
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "path",
     [
         "CLAUDE.md",
@@ -35,7 +35,7 @@ def test_is_loadable_matches_rule_files(paths: AgentRulePaths, path: str) -> Non
     assert paths.is_loadable(path)
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "path",
     [
         "README.md",
@@ -53,14 +53,14 @@ def test_is_loadable_skips_other_files_and_homes(
 
 def _git(repo: Path, *args: str) -> None:
     """Run git in `repo`, failing the test on error."""
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+    run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@pytest.fixture
+@fixture
 def fork(tmp_path: Path) -> Path:
     """A fork with one tracked and one untracked rule file, and one under rules_advisory/."""
     repo = tmp_path / "proj"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    run(["git", "init", "-q", str(repo)], check=True)
     _git(repo, "remote", "add", "upstream", str(tmp_path / "none.git"))
     (repo / "AGENTS.md").write_text("a", encoding="utf-8")
     (repo / "rules_advisory").mkdir()
@@ -71,7 +71,7 @@ def fork(tmp_path: Path) -> Path:
 
 
 def test_here_names_loadable_files_and_returns_zero(
-    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    fork: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """--here warns with the count and the names, never the contents, and exits 0."""
     assert RuleFileScan(paths).here(fork) == 0
@@ -82,7 +82,7 @@ def test_here_names_loadable_files_and_returns_zero(
 
 
 def test_here_warns_for_a_marker_repo_without_upstream_remote(
-    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    fork: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """The tracked .upstream marker makes a repo count as a fork."""
     _git(fork, "remote", "remove", "upstream")
@@ -97,7 +97,7 @@ def test_fleet_counts_automation_without_marking_files(
     clean_fork: Path,
     tmp_path: Path,
     paths: AgentRulePaths,
-    capsys: pytest.CaptureFixture[str],
+    capsys: CaptureFixture[str],
 ) -> None:
     """auto=N is reported; automation alone does not make the fork FILES."""
     (clean_fork / ".github").mkdir()
@@ -108,7 +108,7 @@ def test_fleet_counts_automation_without_marking_files(
 
 
 def test_here_is_silent_for_a_non_fork(
-    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    fork: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """Without an upstream remote the repo's rule files are its own."""
     _git(fork, "remote", "remove", "upstream")
@@ -116,11 +116,11 @@ def test_here_is_silent_for_a_non_fork(
     assert capsys.readouterr().out == ""
 
 
-@pytest.fixture
+@fixture
 def clean_fork(tmp_path: Path) -> Path:
     """A fork with a tracked file that is not a rule file."""
     repo = tmp_path / "clean"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    run(["git", "init", "-q", str(repo)], check=True)
     _git(repo, "remote", "add", "upstream", str(tmp_path / "none.git"))
     (repo / "f").write_text("x", encoding="utf-8")
     _git(repo, "add", "f")
@@ -128,7 +128,7 @@ def clean_fork(tmp_path: Path) -> Path:
 
 
 def test_here_is_silent_for_a_clean_fork(
-    clean_fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    clean_fork: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """A fork with no loadable rule files prints nothing."""
     assert RuleFileScan(paths).here(clean_fork) == 0
@@ -136,7 +136,7 @@ def test_here_is_silent_for_a_clean_fork(
 
 
 def test_here_is_silent_outside_a_repo(
-    tmp_path: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """A directory that is not in any git repo prints nothing."""
     assert RuleFileScan(paths).here(tmp_path) == 0
@@ -144,7 +144,7 @@ def test_here_is_silent_outside_a_repo(
 
 
 def test_here_never_prints_file_contents(
-    fork: Path, paths: AgentRulePaths, capsys: pytest.CaptureFixture[str]
+    fork: Path, paths: AgentRulePaths, capsys: CaptureFixture[str]
 ) -> None:
     """Only names are printed: no line is a rule file's text."""
     RuleFileScan(paths).here(fork)
@@ -157,7 +157,7 @@ def test_fleet_lists_forks_with_files_and_returns_one(
     clean_fork: Path,
     tmp_path: Path,
     paths: AgentRulePaths,
-    capsys: pytest.CaptureFixture[str],
+    capsys: CaptureFixture[str],
 ) -> None:
     """A root holding a fork with files exits 1 and lists both forks."""
     assert RuleFileScan(paths).fleet([str(tmp_path)]) == 1
@@ -170,7 +170,7 @@ def test_fleet_quiet_hides_clean_forks(
     clean_fork: Path,
     tmp_path: Path,
     paths: AgentRulePaths,
-    capsys: pytest.CaptureFixture[str],
+    capsys: CaptureFixture[str],
 ) -> None:
     """--quiet prints only the forks that have files."""
     assert RuleFileScan(paths).fleet(["--quiet", str(tmp_path)]) == 1
@@ -186,7 +186,7 @@ def test_fleet_returns_zero_for_clean_roots(
 
 
 def test_main_without_a_mode_prints_usage_and_returns_one(
-    capsys: pytest.CaptureFixture[str],
+    capsys: CaptureFixture[str],
 ) -> None:
     """No --here or --fleet: usage text and exit 1."""
     assert RuleFileScan.main([]) == 1

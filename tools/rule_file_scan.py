@@ -20,7 +20,7 @@ the fleet, the tree of origin's default branch (what a fresh clone gets).
 Python port of the bash tool (2026-12-03), so it also runs on Windows without Git Bash.
 """
 
-import sys
+from sys import argv as sys_argv, exit as sys_exit
 from pathlib import Path
 
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
@@ -127,4 +127,4 @@ class RuleFileScan:
 
 
 if __name__ == "__main__":
-    sys.exit(RuleFileScan.main(sys.argv[1:]))
+    sys_exit(RuleFileScan.main(sys_argv[1:]))
