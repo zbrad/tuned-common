@@ -1,11 +1,11 @@
 """Unit tests for tuned_common.fork_repo (ForkRepo), with gh replaced (no network)."""
 
-import subprocess
+from subprocess import run
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Callable, Optional
 
-import pytest
+from pytest import MonkeyPatch, fixture
 
 from tuned_common.fork_repo import FORK_NOTICE, QUARANTINE_TOOL, ForkRepo
 from tuned_common.gh_cli import GhCli
@@ -24,7 +24,7 @@ class AnsweringGh(GhCli):
         return CompletedProcess(argv, 0, reply + "\n", "")
 
 
-@pytest.fixture
+@fixture
 def fork(tmp_path: Path, git_commit_at: Callable[[str], Path]) -> Path:
     """A repo with GitHub-style origin and upstream remotes."""
     repo = git_commit_at("2026-12-10T06:30:00-08:00")
@@ -32,7 +32,7 @@ def fork(tmp_path: Path, git_commit_at: Callable[[str], Path]) -> Path:
         ("origin", "git@github.com:zbrad/cuvs.git"),
         ("upstream", "https://github.com/rapidsai/cuvs.git"),
     ]:
-        subprocess.run(["git", "-C", str(repo), "remote", "add", name, url], check=True)
+        run(["git", "-C", str(repo), "remote", "add", name, url], check=True)
     return repo
 
 
@@ -65,7 +65,7 @@ def test_fork_repo_parent_mismatch_when_gh_fails(fork: Path) -> None:
 
 
 def test_fork_repo_parent_mismatch_non_github_remote(fork: Path) -> None:
-    subprocess.run(
+    run(
         ["git", "-C", str(fork), "remote", "set-url", "upstream", "/srv/up.git"],
         check=True,
     )
@@ -96,7 +96,7 @@ def test_fork_repo_quarantine_runs_tool_on_checkout(tmp_path: Path, fork: Path) 
 
 
 def test_fork_repo_fork_notice_once_and_needs_readme(
-    fork: Path, monkeypatch: pytest.MonkeyPatch
+    fork: Path, monkeypatch: MonkeyPatch
 ) -> None:
     for key in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{key}_NAME", "t")
@@ -104,12 +104,12 @@ def test_fork_repo_fork_notice_once_and_needs_readme(
     repo = ForkRepo(fork, AnsweringGh({}))
     assert repo.ensure_fork_notice().startswith("no README.md")
     (fork / "README.md").write_text("# Proj\n")
-    subprocess.run(["git", "-C", str(fork), "add", "README.md"], check=True)
-    subprocess.run(["git", "-C", str(fork), "commit", "-qm", "readme"], check=True)
+    run(["git", "-C", str(fork), "add", "README.md"], check=True)
+    run(["git", "-C", str(fork), "commit", "-qm", "readme"], check=True)
     assert repo.ensure_fork_notice().startswith("added the fork notice")
     assert (fork / "README.md").read_text() == FORK_NOTICE + "# Proj\n"
     assert repo.ensure_fork_notice() == "fork notice already at the top of README.md"
-    log = subprocess.run(
+    log = run(
         ["git", "-C", str(fork), "log", "-1", "--format=%s%n%b"],
         capture_output=True,
         text=True,
