@@ -11,13 +11,22 @@ stdlib only (tokenize), so they run on every node without ruff:
 Deliberate concatenation of long messages across lines is still allowed.
 """
 
-import ast
-import io
-import tokenize
+from ast import literal_eval
+from io import StringIO
+from tokenize import (
+    COMMENT,
+    FSTRING_END,
+    FSTRING_MIDDLE,
+    FSTRING_START,
+    NL,
+    STRING,
+    TokenInfo,
+    generate_tokens,
+)
 from pathlib import Path
 from typing import Iterator, Optional
 
-import pytest
+from pytest import mark
 
 ROOT = Path(__file__).resolve().parent.parent
 SCANNED = sorted(
@@ -27,42 +36,38 @@ SCANNED = sorted(
         *(ROOT / "tests").glob("*.py"),
     ]
 )
-_SKIP = {tokenize.NL, tokenize.COMMENT}
+_SKIP = {NL, COMMENT}
 
 
 class ImplicitConcat:
     """Finds adjacent string literals in Python source, with tokenize."""
 
     @staticmethod
-    def _starts_string(tok: tokenize.TokenInfo) -> bool:
-        return tok.type == tokenize.STRING or tok.type == tokenize.FSTRING_START
+    def _starts_string(tok: TokenInfo) -> bool:
+        return tok.type == STRING or tok.type == FSTRING_START
 
     @staticmethod
-    def _ends_string(tok: tokenize.TokenInfo) -> bool:
-        return tok.type == tokenize.STRING or tok.type == tokenize.FSTRING_END
+    def _ends_string(tok: TokenInfo) -> bool:
+        return tok.type == STRING or tok.type == FSTRING_END
 
     @staticmethod
-    def _leading_text(tokens: list[tokenize.TokenInfo], i: int) -> str:
+    def _leading_text(tokens: list[TokenInfo], i: int) -> str:
         """The literal text at the start of the string piece starting at tokens[i]."""
         tok = tokens[i]
-        if tok.type == tokenize.STRING:
+        if tok.type == STRING:
             try:
-                value = ast.literal_eval(tok.string)
+                value = literal_eval(tok.string)
             except (ValueError, SyntaxError):
                 return ""
             return value if isinstance(value, str) else ""
         nxt = tokens[i + 1] if i + 1 < len(tokens) else None
-        return (
-            nxt.string
-            if nxt is not None and nxt.type == tokenize.FSTRING_MIDDLE
-            else ""
-        )
+        return nxt.string if nxt is not None and nxt.type == FSTRING_MIDDLE else ""
 
     @classmethod
     def findings(cls, source: str) -> Iterator[tuple[int, str]]:
         """(line, kind) for each suspicious join: kind is 'same line' or 'option piece'."""
-        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-        prev_end: Optional[tokenize.TokenInfo] = None
+        tokens = list(generate_tokens(StringIO(source).readline))
+        prev_end: Optional[TokenInfo] = None
         depth = 0  # f-string nesting; literals inside {...} are not checked
         for i, tok in enumerate(tokens):
             if tok.type in _SKIP:
@@ -72,21 +77,21 @@ class ImplicitConcat:
                     yield tok.start[0], "same line"
                 elif cls._leading_text(tokens, i).startswith("-"):
                     yield tok.start[0], "option piece"
-            if tok.type == tokenize.FSTRING_START:
+            if tok.type == FSTRING_START:
                 depth += 1
-            elif tok.type == tokenize.FSTRING_END:
+            elif tok.type == FSTRING_END:
                 depth -= 1
             if depth == 0:
                 prev_end = tok if cls._ends_string(tok) else None
 
 
-@pytest.mark.parametrize("path", SCANNED, ids=lambda p: str(p.relative_to(ROOT)))
+@mark.parametrize("path", SCANNED, ids=lambda p: str(p.relative_to(ROOT)))
 def test_no_implicit_concat_in_source(path: Path) -> None:
     found = list(ImplicitConcat.findings(path.read_text(encoding="utf-8")))
     assert not found, f"{path.relative_to(ROOT)}: implicit concatenation at {found}"
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "source,expected",
     [
         ('x = ("-1" "--format=%cd")\n', [(1, "same line")]),
