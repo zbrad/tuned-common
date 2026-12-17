@@ -9,10 +9,10 @@ package beside it. Import this module before any tuned_common import:
 One place for the path, rather than a sys.path line in every tool.
 """
 
-import sys
+from sys import path
 from pathlib import Path
 
 PYTHON_DIR = str(Path(__file__).resolve().parent.parent / "python")
 
-if PYTHON_DIR not in sys.path:
-    sys.path.insert(0, PYTHON_DIR)
+if PYTHON_DIR not in path:
+    path.insert(0, PYTHON_DIR)
