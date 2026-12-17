@@ -16,10 +16,10 @@ when ``--files`` was used and a wheel is not ``dated``
 (so it can gate a release script).
 """
 
-import argparse
-import logging
-import re
-import sys
+from argparse import ArgumentParser
+from logging import WARNING, basicConfig, getLogger
+from re import compile as re_compile, escape
+from sys import exit as sys_exit
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -33,7 +33,7 @@ from tuned_common.device_spec import DeviceSpec
 from tuned_common.date_label import DateLabel
 from tuned_common.gh_cli import GhCli
 
-logger = logging.getLogger(__name__)
+logger = getLogger(__name__)
 
 DATED = "dated"
 COUNTER = "counter"
@@ -47,21 +47,21 @@ OTHER = "other"
 # setuptools_scm (vllm) before the tuned part.
 SCM_PREFIX = r"(?:[a-z][a-z0-9]*\.)*"
 TUNED_PART = r"[a-z][a-z0-9]*\.cu[0-9]+\.tuning\."
-DATED_RE = re.compile(
+DATED_RE = re_compile(
     rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{7}})(?:\.(?:0|[1-9][0-9]*))?$"
 )
 # The UTC stamp <YYYYMMDDhhmm> (2026-12-15), one segment because PEP 440 drops the leading
 # zeros of a separate .hhmm.
-STAMP_RE = re.compile(rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{11}})$")
-COUNTER_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
-LEGACY_V_RE = re.compile(rf"^{SCM_PREFIX}{TUNED_PART}v[0-9]+$")
-PLATFORM_ONLY_RE = re.compile(r"^cu[0-9]+$")
+STAMP_RE = re_compile(rf"^{SCM_PREFIX}[a-z][a-z0-9]*\.cu[0-9]+\.([1-9][0-9]{{11}})$")
+COUNTER_RE = re_compile(rf"^{SCM_PREFIX}{TUNED_PART}(0|[1-9][0-9]*)$")
+LEGACY_V_RE = re_compile(rf"^{SCM_PREFIX}{TUNED_PART}v[0-9]+$")
+PLATFORM_ONLY_RE = re_compile(r"^cu[0-9]+$")
 # Every shipped variant (devices/*.conf), spelled as a local label does: rtx50-win is
 # rtx50.win, since a local version has no hyphens.
 TUNED_VARIANTS = DeviceSpec.variants(Path(__file__).resolve().parent.parent)
-TUNED_VARIANT_RE = re.compile(
+TUNED_VARIANT_RE = re_compile(
     r"(^|\.)("
-    + "|".join(re.escape(v).replace("\\-", "\\.") for v in TUNED_VARIANTS)
+    + "|".join(escape(v).replace("\\-", "\\.") for v in TUNED_VARIANTS)
     + r")(\.|$)"
 )
 
@@ -292,7 +292,7 @@ class WheelVersionAudit:
     @classmethod
     def main(cls, argv: Optional[list[str]] = None) -> int:
         """Run the audit from the command line and return the exit status."""
-        parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+        parser = ArgumentParser(description=__doc__.split("\n")[0])
         parser.add_argument("--owner", action="append", default=None)
         parser.add_argument("--input", type=Path)
         parser.add_argument("--files", nargs="+", type=Path)
@@ -325,5 +325,5 @@ class WheelVersionAudit:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.WARNING)
-    sys.exit(WheelVersionAudit.main())
+    basicConfig(level=WARNING)
+    sys_exit(WheelVersionAudit.main())

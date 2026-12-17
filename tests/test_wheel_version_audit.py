@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-import pytest
+from pytest import mark
 from packaging.version import Version
 from wheel_version_audit import (
     COUNTER,
@@ -24,7 +24,7 @@ def _audit(*rows: tuple[str, str, str]) -> WheelVersionAudit:
     return WheelVersionAudit([r for r in records if r is not None])
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     ("local", "expected"),
     [
         ("gb10.cu134.20261010", DATED),
@@ -141,7 +141,7 @@ def test_main_files_mode_passes_for_dated_wheel(tmp_path: Path) -> None:
     assert WheelVersionAudit.main(["--files", str(wheel)]) == 0
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "label", ["gb10.cu134.20261010", "gb10.cu134.20261010.1", "gb10.cu134.20261010.12"]
 )
 def test_dated_label_is_already_in_normalized_form(label: str) -> None:
@@ -189,7 +189,7 @@ SHELL_ACCEPTS = [
 ]
 
 
-@pytest.mark.parametrize("local,accepted", SHELL_ACCEPTS)
+@mark.parametrize("local,accepted", SHELL_ACCEPTS)
 def test_shell_wheel_label_check_agrees_with_audit_dated_class(
     local: str, accepted: bool
 ) -> None:
