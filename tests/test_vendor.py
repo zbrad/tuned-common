@@ -4,11 +4,11 @@ Covers each case in vendor.py's merge table, the checks before install, the reco
 retirement of the sync-common.sh files, and check. No network, no shell.
 """
 
-import json
-import subprocess
+from json import loads
+from subprocess import run
 from pathlib import Path
 
-import pytest
+from pytest import fixture
 
 from vendor import Vendor
 
@@ -54,9 +54,7 @@ class _Repos:
             "-c",
             "core.autocrlf=false",
         ]
-        done = subprocess.run(
-            ["git", *ident, *args], cwd=cwd, capture_output=True, check=True
-        )
+        done = run(["git", *ident, *args], cwd=cwd, capture_output=True, check=True)
         return done.stdout.decode().strip()
 
     def write_tc(self, files: dict[str, bytes | None], push: bool = True) -> str:
@@ -80,7 +78,7 @@ class _Repos:
 
     def record(self) -> dict:
         """The consumer's tuned/vendor.json."""
-        return json.loads((self.app / "tuned" / "vendor.json").read_text())
+        return loads((self.app / "tuned" / "vendor.json").read_text())
 
     def outcome(self, dest: str) -> str:
         """The last run's outcome for <dest>."""
@@ -92,7 +90,7 @@ class _Repos:
         return self.app / "tuned" / rel
 
 
-@pytest.fixture
+@fixture
 def repos(tmp_path: Path) -> _Repos:
     """Fresh origin, tuned-common and consumer repos."""
     return _Repos(tmp_path)

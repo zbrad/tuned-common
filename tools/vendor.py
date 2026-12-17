@@ -49,13 +49,13 @@ common.sh.sha (read once, as the merge base) and common.sh.sync-report are remov
 Exit status: 0 ok (check: up to date), 1 stale, refused or aborted, 64 usage.
 """
 
-import argparse
-import hashlib
-import json
-import logging
-import re
+from argparse import ArgumentParser
+from hashlib import sha256 as hashlib_sha256
+from json import dumps, loads
+from logging import WARNING, basicConfig, getLogger
+from re import Pattern, compile as re_compile
 import sys
-import tempfile
+from tempfile import TemporaryDirectory
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
@@ -64,19 +64,19 @@ import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
 from tuned_common.env_file import EnvFile
 from tuned_common.git_repo import GitRepo
 
-logger = logging.getLogger(__name__)
+logger = getLogger(__name__)
 
 SOURCE_DIR = Path(__file__).resolve().parent.parent
 SOURCE_NAME = "zbrad/tuned-common"
 DEFAULT_REF = "origin/main"
 SHELL_SOURCE = "tuned-common.sh"
-DATA_RE = re.compile(
+DATA_RE = re_compile(
     r"^(devices/[^/]+\.conf|toolkits/[^/]+\.env|constraints/[^/]+\.txt)$"
 )
-PY_RE = re.compile(r"^python/tuned_common/[^/]+\.py$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+PY_RE = re_compile(r"^python/tuned_common/[^/]+\.py$")
+SHA_RE = re_compile(r"^[0-9a-f]{40}$")
 # Never vendored, so never pruned: backups this tool writes, and Python's caches.
-SKIP_RE = re.compile(r"\.(local|upstream)-[0-9a-f]+$|\.pyc$")
+SKIP_RE = re_compile(r"\.(local|upstream)-[0-9a-f]+$|\.pyc$")
 
 
 class _Abort(Exception):
@@ -100,7 +100,7 @@ class _Unit:
 
     dest: Path
     prefix: str
-    pattern: re.Pattern[str]
+    pattern: Pattern[str]
     always: bool = False
 
     def wanted(self) -> bool:
@@ -202,7 +202,7 @@ class _Source:
         self, local: bytes, base: bytes, new: bytes, labels: list[str]
     ) -> Optional[bytes]:
         """git merge-file of the three; None if it conflicts."""
-        with tempfile.TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp:
             files = []
             for name, data in (("local", local), ("base", base), ("new", new)):
                 path = Path(tmp) / name
@@ -232,9 +232,7 @@ class Vendor:
     def recorded_commit(self) -> Optional[str]:
         """The commit last synced: vendor.json's, else a legacy common.sh.sha's."""
         if self.layout.record.is_file():
-            commit = json.loads(self.layout.record.read_text(encoding="utf-8"))[
-                "commit"
-            ]
+            commit = loads(self.layout.record.read_text(encoding="utf-8"))["commit"]
         elif self.layout.legacy_sha.is_file():
             commit = self.layout.legacy_sha.read_text(encoding="utf-8").strip()
         else:
@@ -277,7 +275,7 @@ class Vendor:
 
     def _read_record(self) -> dict:
         """The record, as written by _write_record."""
-        return json.loads(self.layout.record.read_text(encoding="utf-8"))
+        return loads(self.layout.record.read_text(encoding="utf-8"))
 
     def _write_report(self, record: dict) -> None:
         """Write the report for <record>, LF line endings."""
@@ -387,7 +385,7 @@ class Vendor:
     ) -> None:
         """Record what happened to <dest>, with its content hash afterwards."""
         digest = (
-            hashlib.sha256(dest.read_bytes()).hexdigest() if dest.is_file() else None
+            hashlib_sha256(dest.read_bytes()).hexdigest() if dest.is_file() else None
         )
         self.entries.append(
             _Entry(self.layout.rel(dest), source, outcome, digest, note)
@@ -544,14 +542,14 @@ class Vendor:
                 ],
             },
         }
-        text = json.dumps(record, indent=2) + "\n"
+        text = dumps(record, indent=2) + "\n"
         self.layout.record.write_bytes(text.encode("utf-8"))
         self._write_report(record)
 
     @staticmethod
     def main(argv: Optional[list[str]] = None) -> int:
         """The command line; returns the exit status."""
-        parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+        parser = ArgumentParser(description=__doc__.split("\n\n")[0])
         parser.add_argument(
             "--repo", required=True, type=Path, help="the consumer repo"
         )
@@ -564,7 +562,7 @@ class Vendor:
             args = parser.parse_args(argv)
         except SystemExit as stop:
             return 0 if stop.code == 0 else 64
-        logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+        basicConfig(level=WARNING, format="%(levelname)s: %(message)s")
         try:
             vendor = Vendor(args.repo)
             if args.command == "check":
