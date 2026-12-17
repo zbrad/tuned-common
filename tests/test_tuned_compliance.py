@@ -5,14 +5,14 @@ PASS on a good fixture and to FAIL (or go UNKNOWN) on a bad one, as H4 requires.
 now read tuned/vendor.json and the retired sync-common.sh; their cases changed with them.
 """
 
-import json
-import re
-import shutil
-import subprocess
+from json import dumps, loads
+from re import M, sub as re_sub
+from shutil import copy2, copytree, ignore_patterns
+from subprocess import run as subprocess_run
 from pathlib import Path
 from typing import Callable, Optional
 
-import pytest
+from pytest import CaptureFixture, TempPathFactory, fixture as pytest_fixture, mark
 
 from tuned_compliance import NOTES_RE, TunedCompliance
 
@@ -35,7 +35,7 @@ class _Fs:
             "-c",
             "core.autocrlf=false",
         ]
-        done = subprocess.run(
+        done = subprocess_run(
             ["git", *ident, *args], cwd=repo, capture_output=True, text=True, check=True
         )
         return done.stdout.strip()
@@ -58,7 +58,7 @@ class _Fs:
         """re.sub over <rel>, multiline."""
         path = repo / rel
         text = path.read_bytes().decode()
-        path.write_bytes(re.sub(pattern, repl, text, flags=re.M).encode())
+        path.write_bytes(re_sub(pattern, repl, text, flags=M).encode())
 
     @staticmethod
     def fn_sub(repo: Path, rel: str, fn: str, pattern: str, repl: str) -> None:
@@ -70,7 +70,7 @@ class _Fs:
             if line.startswith(f"{fn}() {{"):
                 inside = True
             if inside:
-                lines[i] = re.sub(pattern, repl, line)
+                lines[i] = re_sub(pattern, repl, line)
                 if line.startswith("}"):
                     inside = False
         path.write_bytes("\n".join(lines).encode())
@@ -91,13 +91,13 @@ class _Fixture:
         """Build both repos under <root>."""
         self.tc = root / "tc"
         for name in ("toolkits", "devices"):
-            shutil.copytree(SRC / name, self.tc / name)
-        shutil.copytree(
+            copytree(SRC / name, self.tc / name)
+        copytree(
             SRC / "python" / "tuned_common",
             self.tc / "python" / "tuned_common",
-            ignore=shutil.ignore_patterns("__pycache__"),
+            ignore=ignore_patterns("__pycache__"),
         )
-        shutil.copy2(SRC / "tuned-common.sh", self.tc / "tuned-common.sh")
+        copy2(SRC / "tuned-common.sh", self.tc / "tuned-common.sh")
         F.git(self.tc, "init", "-q", "-b", "main")
         F.git(self.tc, "add", "-A")
         F.git(self.tc, "commit", "-qm", "base")
@@ -107,10 +107,10 @@ class _Fixture:
         g.mkdir()
         F.git(g, "init", "-q", "-b", "main")
         (g / "tuned").mkdir()
-        shutil.copy2(self.tc / "tuned-common.sh", g / "tuned" / "common.sh")
-        F.put(g, "tuned/vendor.json", json.dumps({"commit": self.tc_sha}) + "\n")
+        copy2(self.tc / "tuned-common.sh", g / "tuned" / "common.sh")
+        F.put(g, "tuned/vendor.json", dumps({"commit": self.tc_sha}) + "\n")
         for name in ("toolkits", "devices"):
-            shutil.copytree(self.tc / name, g / "tuned" / "common-data" / name)
+            copytree(self.tc / name, g / "tuned" / "common-data" / name)
         F.put(
             g,
             "tuned/env.sh",
@@ -136,7 +136,7 @@ class _Fixture:
 
     def case(self, where: Path, mutation: Optional[Mutation]) -> Path:
         """A copy of the good repo with <mutation> applied and committed."""
-        shutil.copytree(self.good, where)
+        copytree(self.good, where)
         if mutation is not None:
             mutation(where)
         F.git(where, "add", "-A")
@@ -149,8 +149,8 @@ class _Fixture:
         return next((s, e) for i, s, e in run.run() if i == rid)
 
 
-@pytest.fixture(scope="module")
-def fixture(tmp_path_factory: pytest.TempPathFactory) -> _Fixture:
+@pytest_fixture(scope="module")
+def fixture(tmp_path_factory: TempPathFactory) -> _Fixture:
     """Built once: the cases copy the good repo."""
     return _Fixture(tmp_path_factory.mktemp("compliance"))
 
@@ -164,9 +164,7 @@ def _commit_with_trailer(d: Path) -> None:
 
 def _vendor_common_py(d: Path, tc: Path) -> None:
     """tuned/common-py/tuned_common/ = tuned-common's python/tuned_common/."""
-    shutil.copytree(
-        tc / "python" / "tuned_common", d / "tuned" / "common-py" / "tuned_common"
-    )
+    copytree(tc / "python" / "tuned_common", d / "tuned" / "common-py" / "tuned_common")
 
 
 UPSTREAM = ["remote", "add", "upstream", "https://github.com/u/r.git"]
@@ -1064,9 +1062,7 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
 ]
 
 
-@pytest.mark.parametrize(
-    "name,rid,want,mutation,kinds", CASES, ids=[c[0] for c in CASES]
-)
+@mark.parametrize("name,rid,want,mutation,kinds", CASES, ids=[c[0] for c in CASES])
 def test_compliance_row_matches_expected_status(
     fixture: _Fixture,
     tmp_path: Path,
@@ -1143,14 +1139,14 @@ def test_main_bad_path_is_usage_error(tmp_path: Path) -> None:
 
 
 def test_main_json_report_parses(
-    fixture: _Fixture, capsys: pytest.CaptureFixture[str]
+    fixture: _Fixture, capsys: CaptureFixture[str]
 ) -> None:
     TunedCompliance.main([str(fixture.good), "--json"])
-    report = json.loads(capsys.readouterr().out)
+    report = loads(capsys.readouterr().out)
     assert {r["id"] for r in report["rows"]} >= {"A1", "J6"}
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "name,matches",
     [
         ("tuned/releases/RELEASE_NOTES_0.20261016.0-gb10-cu133.md", True),

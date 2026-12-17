@@ -22,11 +22,11 @@ tuned/*.sh, as before; A1 and A2 now read tuned/vendor.json (tools/vendor.py), w
 replaced sync-common.sh and common.sh.sha.
 """
 
-import argparse
-import json
-import os
-import re
-import subprocess
+from argparse import ArgumentParser, RawDescriptionHelpFormatter
+from json import dumps, loads
+from os import environ
+from re import M, compile as re_compile, match, search
+from subprocess import run as subprocess_run
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,9 +41,9 @@ from tuned_common.release_label import ReleaseLabel
 
 TOOL_DIR = Path(__file__).resolve().parent
 TC_DIR = TOOL_DIR.parent
-COMMENT_RE = re.compile(r"^\s*#")
-DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+COMMENT_RE = re_compile(r"^\s*#")
+DATE_RE = re_compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+SHA_RE = re_compile(r"^[0-9a-f]{40}$")
 STATUSES = ["PASS", "FAIL", "EXCEPTION", "ATTESTED", "UNKNOWN", "N/A"]
 # The requirement register: ID and the artifact kinds it applies to (any, native, wheel).
 REGISTER = """
@@ -74,11 +74,11 @@ PIP_RE = r"pip3?\s+(install|wheel)|-m\s+pip\s+(install|wheel)"
 VENV_USE_RE = r"venv\s+|-m\s+venv|bin/activate|pip3?\s+(install|wheel)"
 VENV_MAKE_RE = r"-m\s+venv|uv\s+venv|virtualenv|gpu_tuned_setup_build_venv"
 I5_RE = r"gpu_tuned_publish_release|gpu_tuned_publish_ready|gh\s+release\s+create|git\s+(tag|push)"
-LOCK_LINE_RE = re.compile(r"^[A-Za-z0-9_.-]+==\S+$")
+LOCK_LINE_RE = re_compile(r"^[A-Za-z0-9_.-]+==\S+$")
 # Notes of a date-label tag, its leading "v" dropped: <ver>-<YYYYMMDDhhmm> (2026-12-15),
 # <ver>-<YYYYMMDD>.<seq> (2026-12-12) and 0.<YYYYMMDD>.<seq> (2026-10-15).
 _NOTES_TAG = r"(0\.[0-9]{8}\.[0-9]+|[0-9]+(\.[0-9]+){0,3}-([0-9]{12}|[0-9]{8}\.[0-9]+))"
-NOTES_RE = re.compile(
+NOTES_RE = re_compile(
     rf"RELEASE_NOTES_{_NOTES_TAG}-[a-z0-9]+(-[a-z0-9]+)*-cu[0-9]+\.md$"
 )
 HOSTNAME_RE = r"zspark-[0-9]+|zbrad-(duo|ven[0-9]*)"
@@ -119,7 +119,7 @@ class TunedCompliance:
         self.git = GitRepo(self.repo)
         self.online = online
         self.tc = GitRepo(tc_dir)
-        ref = reference or os.environ.get("GPU_TUNED_COMPLIANCE_REF", "origin/main")
+        ref = reference or environ.get("GPU_TUNED_COMPLIANCE_REF", "origin/main")
         if self.tc.output("rev-parse", "-q", "--verify", f"{ref}^{{commit}}") is None:
             ref = "HEAD"
         self.tc_ref = ref
@@ -175,7 +175,7 @@ class TunedCompliance:
 
     def nc_grep(self, pattern: str, *files: Path) -> list[str]:
         """Non-comment lines matching <pattern> in the files that exist, as file:line:text."""
-        regex = re.compile(pattern)
+        regex = re_compile(pattern)
         hits = []
         for path in files:
             if not path.is_file():
@@ -189,7 +189,7 @@ class TunedCompliance:
     @staticmethod
     def drop(hits: list[str], pattern: str) -> list[str]:
         """<hits> without those matching <pattern> (grep -vE)."""
-        regex = re.compile(pattern)
+        regex = re_compile(pattern)
         return [h for h in hits if not regex.search(h)]
 
     @staticmethod
@@ -218,7 +218,7 @@ class TunedCompliance:
         if not conf.is_file():
             return kinds
         for line in conf.read_text(encoding="utf-8").splitlines():
-            if not line.strip() or re.match(r"^\s*#", line):
+            if not line.strip() or match(r"^\s*#", line):
                 continue
             key, _, body = line.partition(":")
             fields = [f.strip() for f in body.split("|")] + ["", "", "", ""]
@@ -267,7 +267,7 @@ class TunedCompliance:
     def tc_paths(self, rev: str, pattern: str) -> list[str]:
         """tuned-common file paths at <rev> matching <pattern>."""
         listing = self.tc.output("ls-tree", "-r", "--name-only", rev) or ""
-        return sorted(p for p in listing.splitlines() if re.match(pattern, p))
+        return sorted(p for p in listing.splitlines() if match(pattern, p))
 
     # ---- the checks: each returns (STATUS, evidence) ----------------------------------
 
@@ -281,7 +281,7 @@ class TunedCompliance:
                 "FAIL",
                 "not tracked: " + " ".join(missing) + " (run tools/vendor.py sync)",
             )
-        record = json.loads((self.t / "vendor.json").read_text(encoding="utf-8"))
+        record = loads((self.t / "vendor.json").read_text(encoding="utf-8"))
         sha = record.get("commit") or ""
         if not SHA_RE.match(sha):
             return "FAIL", "vendor.json records no synced commit"
@@ -312,7 +312,7 @@ class TunedCompliance:
                 f"common.sh = tuned-common {ref} ({ref_sha[:9]}, as last fetched); "
                 "vendor.py check not run (offline)",
             )
-        check = subprocess.run(
+        check = subprocess_run(
             [
                 sys.executable,
                 str(TOOL_DIR / "vendor.py"),
@@ -380,7 +380,7 @@ class TunedCompliance:
         env = self.t / "repo.env"
         if not env.is_file():
             return "UNKNOWN", "no tuned/repo.env"
-        regex = re.compile(A4_RE)
+        regex = re_compile(A4_RE)
         lines = env.read_text(encoding="utf-8").splitlines()
         hits = [
             f"tuned/repo.env:{n}:{l}" for n, l in enumerate(lines, 1) if regex.search(l)
@@ -408,7 +408,7 @@ class TunedCompliance:
             if "-cu" in path.name:
                 continue  # a <variant>-<id>.env override, not a toolkit
             text = path.read_text(encoding="utf-8")
-            if not re.search(r"^TOOLKIT_NCCL_VERSION=", text, re.M):
+            if not search(r"^TOOLKIT_NCCL_VERSION=", text, M):
                 bad.append(path.name)
         if bad:
             return "FAIL", "missing TOOLKIT_NCCL_VERSION: " + " ".join(bad)
@@ -709,7 +709,7 @@ class TunedCompliance:
             wrong = [
                 l
                 for l in lines
-                if not re.match(r"^\s*(#|$)", l) and not LOCK_LINE_RE.match(l)
+                if not match(r"^\s*(#|$)", l) and not LOCK_LINE_RE.match(l)
             ]
             if wrong:
                 bad.append(f"{lock.name}:{len(wrong)}-line(s)-not-name==version")
@@ -785,7 +785,7 @@ class TunedCompliance:
     def chk_J1(self) -> tuple[str, str]:
         """No Co-Authored-By trailer in recent tuned/ commits."""
         log = self.git.output("log", "-60", "--format=%B", "--", "tuned") or ""
-        n = sum(1 for l in log.splitlines() if re.match(r"(?i)^co-authored-by:", l))
+        n = sum(1 for l in log.splitlines() if match(r"(?i)^co-authored-by:", l))
         if n:
             return (
                 "FAIL",
@@ -945,9 +945,9 @@ class TunedCompliance:
     @staticmethod
     def main(argv: Optional[list[str]] = None) -> int:
         """The command line; returns the exit status."""
-        parser = argparse.ArgumentParser(
+        parser = ArgumentParser(
             description=__doc__.split("\n\n")[0],
-            formatter_class=argparse.RawDescriptionHelpFormatter,
+            formatter_class=RawDescriptionHelpFormatter,
             epilog=__doc__.split("\n\n", 1)[1],
         )
         parser.add_argument("repo", type=Path)
@@ -964,7 +964,7 @@ class TunedCompliance:
             print(f"ERROR: {usage}", file=sys.stderr)
             return 64
         run.run()
-        print(json.dumps(run.report(), indent=2) if args.json else run.text())
+        print(dumps(run.report(), indent=2) if args.json else run.text())
         return run.exit_status()
 
 
