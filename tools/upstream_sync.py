@@ -52,8 +52,8 @@ lost (merge staged, NOT committed).
 Python port of upstream-sync.sh (2026-12-11), so it also runs on Windows.
 """
 
-import os
-import re
+from os import environ
+from re import compile as re_compile, findall
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -115,7 +115,7 @@ class UpstreamSync:
         self.mirror = settings["mirror"]
         self.db = settings["db"]
         self.up_ref = settings["up_ref"]
-        self.tag_re = re.compile(settings["tag_re"])
+        self.tag_re = re_compile(settings["tag_re"])
         self.tag_re_text = settings["tag_re"]
         self.tag_glob = settings["tag_glob"]
         self.markers = settings["markers"]
@@ -137,7 +137,7 @@ class UpstreamSync:
     @classmethod
     def main(cls, argv: list[str], gh: Optional[GhCli] = None) -> int:
         """Parse <argv> and run the command; the exit status."""
-        env = os.environ
+        env = environ
         settings = {
             "cmd": "plan",
             "repo": ".",
@@ -258,7 +258,7 @@ class UpstreamSync:
         """A `sort -V`-like key: digit runs compare as numbers."""
         return [
             (0, int(part)) if part.isdigit() else (1, part)
-            for part in re.findall(r"\d+|\D+", tag)
+            for part in findall(r"\d+|\D+", tag)
         ]
 
     def newest_stable(self, tags: list[str]) -> str:
@@ -542,7 +542,7 @@ class UpstreamSync:
 
     def require_quarantine_tool(self) -> None:
         """dotfiles' quarantine tool, a hard dependency; checked before any change."""
-        root = os.environ.get("DOTFILES_DIR")
+        root = environ.get("DOTFILES_DIR")
         if not root:
             raise _Stop(
                 2,

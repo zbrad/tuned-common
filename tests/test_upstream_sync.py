@@ -14,14 +14,14 @@ so the v1.1.0+ tags are on release branches, not ancestors of main. Merges run d
 real quarantine_instructions.py; those tests skip without the dotfiles checkout.
 """
 
-import os
-import subprocess
+from os import environ
+from subprocess import run as subprocess_run
 from dataclasses import dataclass, field
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import Callable, Iterator, Optional
 
-import pytest
+from pytest import CaptureFixture, MonkeyPatch, TempPathFactory, fixture, mark
 
 from tuned_common.fork_repo import QUARANTINE_TOOL, ForkRepo
 from tuned_common.gh_cli import GhCli
@@ -31,8 +31,8 @@ from ignored_tracked import ignored_tracked
 from upstream_sync import UpstreamSync
 
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "upstream_sync.py"
-DOTFILES = Path(os.environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
-needs_dotfiles = pytest.mark.skipif(
+DOTFILES = Path(environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
+needs_dotfiles = mark.skipif(
     not (DOTFILES / QUARANTINE_TOOL).is_file(),
     reason=f"needs the dotfiles checkout ({DOTFILES / QUARANTINE_TOOL})",
 )
@@ -44,7 +44,7 @@ class Git:
     @staticmethod
     def run(where: Path, *args: str, check: bool = True) -> str:
         """git -C <where> <args>; stdout stripped."""
-        return subprocess.run(
+        return subprocess_run(
             ["git", "-C", str(where), *args],
             check=check,
             capture_output=True,
@@ -54,7 +54,7 @@ class Git:
     @staticmethod
     def bare(where: Path, *args: str) -> str:
         """git --git-dir <where> <args>; stdout stripped."""
-        return subprocess.run(
+        return subprocess_run(
             ["git", "--git-dir", str(where), *args],
             check=True,
             capture_output=True,
@@ -81,20 +81,20 @@ class Upstream:
     m5: str
 
 
-@pytest.fixture(scope="module")
-def upstream(tmp_path_factory: pytest.TempPathFactory) -> Upstream:
+@fixture(scope="module")
+def upstream(tmp_path_factory: TempPathFactory) -> Upstream:
     """Build the upstream history in the module docstring once."""
     root = tmp_path_factory.mktemp("upstream")
     env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t"}
     env |= {"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-    saved = {k: os.environ.get(k) for k in env}
-    os.environ.update(env)
+    saved = {k: environ.get(k) for k in env}
+    environ.update(env)
     try:
         up, seed = root / "up.git", root / "seed"
-        subprocess.run(
+        subprocess_run(
             ["git", "init", "-q", "--bare", "-b", "main", str(up)], check=True
         )
-        subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+        subprocess_run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
         (seed / "f").write_text("a\nb\nc\n")
         (seed / "notes.txt").write_text("keep\ngpu_tuned_legacy marker line\nend\n")
         Git.run(seed, "add", ".")
@@ -145,9 +145,9 @@ def upstream(tmp_path_factory: pytest.TempPathFactory) -> Upstream:
     finally:
         for key, value in saved.items():
             if value is None:
-                os.environ.pop(key, None)
+                environ.pop(key, None)
             else:
-                os.environ[key] = value
+                environ[key] = value
     return Upstream(up, m3, m4, m5)
 
 
@@ -212,10 +212,10 @@ class Fork:
         return (self.path / ".git" / "MERGE_HEAD").is_file()
 
 
-@pytest.fixture
-def env(monkeypatch: pytest.MonkeyPatch) -> None:
+@fixture
+def env(monkeypatch: MonkeyPatch) -> None:
     """The fixtures predate upstream_mirror; dotfiles found; a fixed git identity."""
-    for key in [k for k in os.environ if k.startswith("GPU_TUNED_")]:
+    for key in [k for k in environ if k.startswith("GPU_TUNED_")]:
         monkeypatch.delenv(key)
     monkeypatch.setenv("GPU_TUNED_MIRROR_BRANCH", "main")
     monkeypatch.setenv("DOTFILES_DIR", str(DOTFILES))
@@ -234,18 +234,18 @@ def env(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.fixture
+@fixture
 def new_fork(tmp_path: Path, upstream: Upstream, env: None) -> Callable[..., Fork]:
     """make(name, base) -> Fork: main mirrors upstream, tuned-builds = base + T1."""
 
     def make(name: str, base: str = "v1.0.0") -> Fork:
         path, origin = tmp_path / name, tmp_path / f"{name}-origin.git"
-        subprocess.run(
+        subprocess_run(
             ["git", "clone", "-q", "-o", "upstream", str(upstream.path), str(path)],
             check=True,
             capture_output=True,
         )
-        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess_run(["git", "init", "-q", "--bare", str(origin)], check=True)
         Git.run(path, "remote", "add", "origin", str(origin))
         Git.run(path, "push", "-q", "origin", "main")
         Git.run(path, "checkout", "-q", "-b", "tuned-builds", base)
@@ -258,10 +258,8 @@ def new_fork(tmp_path: Path, upstream: Upstream, env: None) -> Callable[..., For
 Result = tuple[int, str, str]
 
 
-@pytest.fixture
-def sync(
-    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> Callable[..., Result]:
+@fixture
+def sync(capfd: CaptureFixture[str], monkeypatch: MonkeyPatch) -> Callable[..., Result]:
     """run(fork_or_dir, *argv, gh=None) -> (rc, stdout, stderr), run from that dir."""
 
     def run(where: "Fork | Path", *argv: str, gh: Optional[GhCli] = None) -> Result:
@@ -327,7 +325,7 @@ def test_preflight_not_on_tuned_branch_refused(
 def test_preflight_non_fork_refused(
     tmp_path: Path, env: None, sync: Callable[..., Result]
 ) -> None:
-    subprocess.run(["git", "init", "-q", str(tmp_path / "nf")], check=True)
+    subprocess_run(["git", "init", "-q", str(tmp_path / "nf")], check=True)
     rc, _, err = sync(tmp_path, "plan", "--repo", str(tmp_path / "nf"))
     assert rc == 1 and "no 'upstream' remote" in err
 
@@ -559,7 +557,7 @@ def test_sync_default_impure_fork_mirror_refused(
 ) -> None:
     fork = new_fork("s5")
     clone = tmp_path / "s5-clone"
-    subprocess.run(["git", "clone", "-q", str(fork.origin), str(clone)], check=True)
+    subprocess_run(["git", "clone", "-q", str(fork.origin), str(clone)], check=True)
     Git.commit_file(clone, "fx", "fork-only\n", "fork-only commit on origin main")
     Git.run(clone, "push", "-q", "origin", "main")
     before = Git.bare(fork.origin, "rev-parse", "main")
@@ -734,7 +732,7 @@ def test_sync_default_mirror_defaults_to_upstream_mirror(
     new_fork: Callable[..., Fork],
     sync: Callable[..., Result],
     upstream: Upstream,
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("GPU_TUNED_MIRROR_BRANCH")
     fork = new_fork("q2", "v1.2.0")
@@ -755,7 +753,7 @@ def test_sync_default_mirror_defaults_to_upstream_mirror(
 def test_j5_merge_apply_without_dotfiles_refused_before_merging(
     new_fork: Callable[..., Fork],
     sync: Callable[..., Result],
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     fork = new_fork("j3", "v1.2.0")
     monkeypatch.delenv("DOTFILES_DIR")
@@ -833,7 +831,7 @@ def test_j6_content_conflict_inside_home_still_stops(
 def test_j6_fixer_refusal_after_merge_stops_loudly(
     new_fork: Callable[..., Fork],
     sync: Callable[..., Result],
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     def refuse(self: ignored_tracked) -> list[str]:
         raise IgnoredTrackedRefused("test refusal")
