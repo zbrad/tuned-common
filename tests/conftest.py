@@ -1,15 +1,15 @@
 """Pytest configuration: make tools/ and the python/ package importable, and git fixtures."""
 
-import os
-import subprocess
-import sys
+from os import environ
+from subprocess import run
+from sys import path as sys_path
 from pathlib import Path
 from typing import Callable
 
-import pytest
+from pytest import fixture
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
+sys_path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+sys_path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 
 
 class GitFixture:
@@ -18,16 +18,14 @@ class GitFixture:
     @staticmethod
     def init(path: Path, bare: bool = False) -> Path:
         """git init <path> (bare when asked) and return it."""
-        subprocess.run(
-            ["git", "init", "-q", *(["--bare"] if bare else []), str(path)], check=True
-        )
+        run(["git", "init", "-q", *(["--bare"] if bare else []), str(path)], check=True)
         return path
 
     @staticmethod
     def commit(path: Path, when: str) -> None:
         """An empty commit dated <when> (ISO 8601 with offset) for author and committer."""
-        env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
-        subprocess.run(
+        env = {**environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+        run(
             [
                 "git",
                 "-C",
@@ -47,7 +45,7 @@ class GitFixture:
         )
 
 
-@pytest.fixture
+@fixture
 def git_commit_at(tmp_path: Path) -> Callable[[str], Path]:
     """Makes tmp_path/repo with one commit dated <when> and returns its path."""
 
