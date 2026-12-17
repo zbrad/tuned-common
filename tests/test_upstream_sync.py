@@ -26,6 +26,8 @@ import pytest
 from tuned_common.fork_repo import QUARANTINE_TOOL, ForkRepo
 from tuned_common.gh_cli import GhCli
 from tuned_common.github_remote import GitHubRemote
+from ignored_tracked import _Refused as IgnoredTrackedRefused
+from ignored_tracked import ignored_tracked
 from upstream_sync import UpstreamSync
 
 TOOL = Path(__file__).resolve().parent.parent / "tools" / "upstream_sync.py"
@@ -782,28 +784,65 @@ def test_j6_merge_moves_ignored_files_in_own_commit(
 
 
 @needs_dotfiles
-def test_j6_next_merge_carries_edits_into_moved_copy(
+def test_j6_next_merge_carries_edits_and_keeps_new_file_in_home(
     new_fork: Callable[..., Fork], sync: Callable[..., Result]
 ) -> None:
     fork = new_fork("i2", "v1.2.0")
     assert sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")[0] == 0
     rc, out, err = sync(fork, "merge", "--tag", "v6.1.0", *DB, "--apply")
-    assert rc == 0 and "fixed 1 file(s) in one commit" in out, err
+    assert rc == 0, err
+    assert (
+        "auto-resolved (added upstream, kept in home): ignored_tracked/bench/b.log"
+        in out
+    )
     moved = (fork.path / "ignored_tracked/bench/a.log").read_text()
-    assert moved.endswith("a6\n") and not (fork.path / "bench/a.log").exists()
+    assert moved.endswith("a6\n") and not (fork.path / "bench").exists()
     assert (fork.path / "ignored_tracked/bench/b.log").is_file()
+    assert "J6: no tracked file matches" in out
     assert fork.git("ls-files", "-ci", "--exclude-per-directory=.gitignore") == ""
+    assert fork.git("status", "--porcelain") == ""
 
 
 @needs_dotfiles
-def test_j6_upstream_delete_of_moved_file_conflicts(
+def test_j6_upstream_delete_of_moved_file_is_auto_resolved(
     new_fork: Callable[..., Fork], sync: Callable[..., Result]
 ) -> None:
-    # Not settled by the merge yet: a rename/delete conflict stops for review.
     fork = new_fork("i3", "v1.2.0")
     assert sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")[0] == 0
-    rc, _, err = sync(fork, "merge", "--tag", "v6.2.0", *DB, "--apply")
+    rc, out, err = sync(fork, "merge", "--tag", "v6.2.0", *DB, "--apply")
+    assert rc == 0, err
+    assert "auto-resolved (deleted upstream, removed from home)" in out
+    assert not (fork.path / "ignored_tracked/bench/a.log").exists()
+    assert not fork.merging() and fork.git("status", "--porcelain") == ""
+
+
+@needs_dotfiles
+def test_j6_content_conflict_inside_home_still_stops(
+    new_fork: Callable[..., Fork], sync: Callable[..., Result]
+) -> None:
+    fork = new_fork("i5", "v1.2.0")
+    assert sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")[0] == 0
+    Git.commit_file(
+        fork.path, "ignored_tracked/bench/a.log", "a1\na2\na3\na4\na5\nmine\n", "f"
+    )
+    rc, _, err = sync(fork, "merge", "--tag", "v6.1.0", *DB, "--apply")
     assert rc == 3 and "ignored_tracked/bench/a.log" in err and fork.merging()
+
+
+@needs_dotfiles
+def test_j6_fixer_refusal_after_merge_stops_loudly(
+    new_fork: Callable[..., Fork],
+    sync: Callable[..., Result],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(self: ignored_tracked) -> list[str]:
+        raise IgnoredTrackedRefused("test refusal")
+
+    monkeypatch.setattr(ignored_tracked, "listed", refuse)
+    fork = new_fork("i6", "v1.2.0")
+    rc, _, err = sync(fork, "merge", "--tag", "v6.0.0", *DB, "--apply")
+    assert rc == 2 and "refused: test refusal" in err
+    assert "the merge is committed, the J6 files are not moved" in err
 
 
 @needs_dotfiles

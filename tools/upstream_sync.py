@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Optional
 
 import tuned_common_path  # noqa: F401  (puts python/ on sys.path)
+from ignored_tracked import _Refused as IgnoredTrackedRefused
 from ignored_tracked import ignored_tracked
 from tuned_common.fork_repo import ForkRepo
 from tuned_common.gh_cli import GhCli
@@ -67,6 +68,8 @@ from tuned_common.git_repo import GitRepo
 from tuned_common.github_remote import GitHubRemote
 
 COMMANDS = ("plan", "sync-default", "merge", "quarantine")
+# Quarantine homes: a merge conflict of a mechanical kind inside one is settled.
+HOME_DIRS = ("rules_advisory", "rules_local", "advisory_github", "ignored_tracked")
 VALUE_OPTIONS = {
     "--repo": "repo",
     "--branch": "branch",
@@ -601,20 +604,10 @@ class UpstreamSync:
         if not pre or self.git.output("branch", backup, pre) is None:
             raise _Stop(2, f"cannot create the backup branch {backup}; nothing merged")
         print(f"== merge   (backup branch: {backup} at {self.short(pre)})")
-        # No directory-rename detection: a fork that moved a whole directory into a
-        # quarantine home (bench/ -> ignored_tracked/bench/, .github/ ->
-        # advisory_github/.github/) would otherwise see each new upstream file there
-        # as a "file location" conflict. A new file lands at its upstream path and
-        # the J5/J7 and J6 tools move it; edits still follow moved files.
         code, merge_out = self.git_text(
-            "-c",
-            "merge.directoryRenames=false",
-            "merge",
-            "--no-ff",
-            "--no-commit",
-            self.target_ref,
+            "merge", "--no-ff", "--no-commit", self.target_ref
         )
-        if code != 0:
+        if code != 0 and not self.auto_resolve_home_conflicts():
             self.merge_failed(backup, merge_out)
         lost_markers = []
         for marker in self.markers.split(","):
@@ -659,6 +652,30 @@ class UpstreamSync:
         self.remove_ignored_tracked()
         self.fork_notice()
         print(f"  stamp base would read: {self.stamp_base(self.target_ref)}")
+
+    def auto_resolve_home_conflicts(self) -> bool:
+        """Settle the two mechanical conflict kinds inside the quarantine homes.
+
+        A file upstream added inside a directory the fork moved whole (UA: git's
+        directory-rename detection already put it in the home, so keep it there), or
+        one upstream deleted that the fork had moved (UD: delete the moved copy).
+        Design: ~/.claude/design/advisory-github-quarantine.md, from a replay of the
+        2026-11-12 sglang merge (9 UA, 7 UD, nothing else). True when no unmerged path
+        is left; any other conflict, or one outside the homes, is left for review.
+        """
+        git_dir = Path(self.git.output("rev-parse", absolute_git_dir=True) or ".git")
+        if not (git_dir / "MERGE_HEAD").is_file():
+            return False
+        status = self.git.raw("status", "--porcelain=v1", "-z", "--untracked-files=no")
+        for entry in status.stdout.decode(errors="surrogateescape").split("\0"):
+            kind, path = entry[:2], entry[3:]
+            if path.split("/", 1)[0] not in HOME_DIRS:
+                continue
+            if kind == "UA" and self.git.output("add", "--", path) is not None:
+                print(f"  auto-resolved (added upstream, kept in home): {path}")
+            elif kind == "UD" and self.git.output("rm", "-q", "--", path) is not None:
+                print(f"  auto-resolved (deleted upstream, removed from home): {path}")
+        return not self.git.output("diff", "--name-only", "--diff-filter=U")
 
     def merge_failed(self, backup: str, merge_out: str) -> None:
         """git merge exited non-zero: it refused to start, or it conflicted."""
@@ -720,10 +737,14 @@ class UpstreamSync:
         """
         sys.stdout.flush()
         fixer = ignored_tracked(self.git.path, self.branch, [])
-        if not fixer.listed():
-            print("  J6: no tracked file matches a repo .gitignore rule")
-            return
-        rc = fixer.run(apply=True, breaks=None, unreviewed=True)
+        try:
+            if not fixer.listed():
+                print("  J6: no tracked file matches a repo .gitignore rule")
+                return
+            rc = fixer.run(apply=True, breaks=None, unreviewed=True)
+        except IgnoredTrackedRefused as why:
+            self.err(f"  ignored_tracked.py refused: {why}")
+            rc = 2
         if rc != 0:
             raise _Stop(
                 2,
