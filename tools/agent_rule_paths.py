@@ -20,7 +20,7 @@ Until 2026-12-11 the pattern lived in agent_rule_paths.sh, which this module
 parsed; the bash tools that sourced it are ported.
 """
 
-import re
+from re import compile as re_compile
 from pathlib import Path
 
 RULE_RE = (
@@ -44,8 +44,8 @@ class AgentRulePaths:
         self, rule_re: str, homes: tuple[str, ...], automation_re: str = AUTOMATION_RE
     ) -> None:
         """Set the rule-file and automation regexes and the quarantine homes."""
-        self._rule = re.compile(rule_re)
-        self._automation = re.compile(automation_re)
+        self._rule = re_compile(rule_re)
+        self._automation = re_compile(automation_re)
         self._homes = tuple(f"{home}/" for home in homes)
 
     @classmethod

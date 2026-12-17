@@ -6,48 +6,48 @@ the two must not drift (J5). Skips without the dotfiles checkout ($DOTFILES_DIR,
 agent_rule_paths.sh and dotfiles' quarantine-instructions.sh.
 """
 
-import importlib.util
-import os
+from importlib.util import module_from_spec, spec_from_file_location
+from os import environ
 from pathlib import Path
 
-import pytest
+from pytest import MonkeyPatch, mark
 
 from agent_rule_paths import AUTOMATION_RE, RULE_RE, UPSTREAM_MARKER, AgentRulePaths
 
-DOTFILES = Path(os.environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
+DOTFILES = Path(environ.get("DOTFILES_DIR") or Path.home() / "gh" / "dotfiles")
 TOOL = DOTFILES / "common" / "quarantine_instructions.py"
 
 
-@pytest.mark.skipif(not TOOL.is_file(), reason=f"needs the dotfiles checkout ({TOOL})")
+@mark.skipif(not TOOL.is_file(), reason=f"needs the dotfiles checkout ({TOOL})")
 def test_agent_rule_paths_pattern_equals_dotfiles(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
     monkeypatch.syspath_prepend(str(TOOL.parent))  # it imports its sibling modules
-    spec = importlib.util.spec_from_file_location("dotfiles_quarantine", TOOL)
+    spec = spec_from_file_location("dotfiles_quarantine", TOOL)
     assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
+    module = module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.AGENT_RULE_RE == RULE_RE
     assert module.AUTOMATION_RE == AUTOMATION_RE
 
 
-@pytest.mark.skipif(
+@mark.skipif(
     not (TOOL.parent / "hook_dispatch.py").is_file(),
     reason="needs the dotfiles checkout",
 )
 def test_upstream_marker_name_equals_dotfiles_hook_dispatch(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: MonkeyPatch,
 ) -> None:
-    spec = importlib.util.spec_from_file_location(
+    spec = spec_from_file_location(
         "dotfiles_hook_dispatch", TOOL.parent / "hook_dispatch.py"
     )
     assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
+    module = module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.UPSTREAM_MARKER == UPSTREAM_MARKER
 
 
-@pytest.mark.parametrize(
+@mark.parametrize(
     "path, expected",
     [
         (".github/workflows/ci.yml", True),
