@@ -10,7 +10,7 @@ To add a case, take its answer from bash on a Linux node and record it here.
 
 from typing import Callable, Optional
 
-import pytest
+from pytest import mark
 
 from tuned_common.build_target import BuildTarget
 from tuned_common.date_label import DateLabel
@@ -97,22 +97,22 @@ SEQS = [
 ]
 
 
-@pytest.mark.parametrize("day,bash", DATES)
+@mark.parametrize("day,bash", DATES)
 def test_parity_valid_date(day: str, bash: Optional[str]) -> None:
     assert PyAnswer.of(lambda: DateLabel.valid_date(day)) == bash
 
 
-@pytest.mark.parametrize("variant,bash", VARIANTS)
+@mark.parametrize("variant,bash", VARIANTS)
 def test_parity_valid_variant(variant: str, bash: Optional[str]) -> None:
     assert PyAnswer.of(lambda: BuildTarget.valid_variant(variant)) == bash
 
 
-@pytest.mark.parametrize("version,bash", VERSIONS)
+@mark.parametrize("version,bash", VERSIONS)
 def test_parity_date_label(version: str, bash: Optional[str]) -> None:
     assert PyAnswer.of(lambda: ReleaseLabel.date_label(version)) == bash
 
 
-@pytest.mark.parametrize("variant,cuda,label,version,bash", TAGS)
+@mark.parametrize("variant,cuda,label,version,bash", TAGS)
 def test_parity_native_tag(
     variant: str, cuda: str, label: str, version: str, bash: Optional[str]
 ) -> None:
@@ -126,7 +126,7 @@ def test_parity_native_tag(
     )
 
 
-@pytest.mark.parametrize("day,taken,bash", SEQS)
+@mark.parametrize("day,taken,bash", SEQS)
 def test_parity_next_seq(day: str, taken: list[str], bash: Optional[str]) -> None:
     assert (
         PyAnswer.of(lambda: ReleaseLabel.next_seq(day, map(DateLabel.parse, taken)))
