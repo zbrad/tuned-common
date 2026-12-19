@@ -822,6 +822,26 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
         None,
     ),
     ("C9 passes when build.sh uses no Python venv", "C9", "PASS", None, None),
+    ("H15 passes when build.sh uses no Python venv", "H15", "PASS", None, None),
+    (
+        "H15 a venv without the zbrad builds check fails",
+        "H15",
+        "FAIL",
+        lambda d: F.add(d, "tuned/build.sh", 'gpu_tuned_setup_build_venv "$V" "$R"\n'),
+        None,
+    ),
+    (
+        "H15 gpu_tuned_check_zbrad_builds passes",
+        "H15",
+        "PASS",
+        lambda d: F.add(
+            d,
+            "tuned/build.sh",
+            'gpu_tuned_setup_build_venv "$V" "$R"\n'
+            'gpu_tuned_check_zbrad_builds "$V" gb10 requirements/gb10.txt\n',
+        ),
+        None,
+    ),
     (
         "C9 a hand-rolled venv without the setup function fails",
         "C9",

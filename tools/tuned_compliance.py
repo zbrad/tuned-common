@@ -52,7 +52,7 @@ C1:any C2:native C3:native C4:native C5:any C6:native C7:native C8:any C9:any D1
 D2:native D3:native E1:wheel E2:native E3:any E4:any E5:any E6:any E7:any E8:any F1:native
 F2:native F3:native F4:wheel G1:any G2:any G3:any G4:any G5:native G6:native H1:native
 H2:native H3:native H4:any H5:native H6:native H7:any H8:native H9:wheel H10:wheel H11:any
-H12:any I1:native I2:native I3:native I4:native I5:native J1:any J2:any J3:any J4:any
+H12:any H15:any I1:native I2:native I3:native I4:native I5:native J1:any J2:any J3:any J4:any
 J5:any J6:any J7:any
 """
 # Patterns, translated from the bash tool's grep -E ([[:space:]] is \s).
@@ -565,6 +565,22 @@ class TunedCompliance:
                 + " ".join(bad),
             )
         return "PASS", "gpu_tuned_setup_build_venv in: " + " ".join(good)
+
+    def chk_H15(self) -> tuple[str, str]:
+        """A build script that uses a venv checks it holds zbrad's builds only."""
+        if not (self.t / "build.sh").is_file():
+            return "UNKNOWN", "no tuned/build.sh"
+        n, good, bad = self._py_build_check(VENV_USE_RE, "gpu_tuned_check_zbrad_builds")
+        if n == 0:
+            return "PASS", "no build script uses a Python venv"
+        if bad:
+            return (
+                "FAIL",
+                "uses a Python venv without gpu_tuned_check_zbrad_builds (a non-zbrad "
+                "build of a zbrad-published package could be built or tested against) "
+                "in: " + " ".join(bad),
+            )
+        return "PASS", "gpu_tuned_check_zbrad_builds in: " + " ".join(good)
 
     @staticmethod
     def release_tag_ok(tag: str) -> bool:
