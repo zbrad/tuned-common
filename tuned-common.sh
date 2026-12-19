@@ -1128,6 +1128,18 @@ gpu_tuned_audit_stray() {
     _gpu_tuned_py audit-stray "$1" "${@:2}"
 }
 
+# gpu_tuned_check_zbrad_builds <venv-dir> <variant> [<pin-file>...] -- fails (rc 1) when
+# the venv holds a build of a zbrad-published package that is not zbrad's (H15, user
+# 2026-12-19: "if we have a zbrad/* package, there should not be a different version
+# installed in a venv we are using for testing or build"). zbrad's build is told by its
+# local version label (+<variant>.cu..., +shared.cu..., +ipc...); a package pinned to a
+# zbrad release URL in a <pin-file> must also be installed at exactly that version.
+# Unlike gpu_tuned_audit_pinned (a warning, for the packages a repo names), this covers
+# every package zbrad publishes: the table is in tuned_common/zbrad_venv_check.py.
+gpu_tuned_check_zbrad_builds() {
+    _gpu_tuned_py check-zbrad-builds "$1" "$2" "${@:3}"
+}
+
 # gpu_tuned_valid_variant <variant> -- succeeds for a well-formed variant name:
 # lowercase alphanumeric segments joined by "-" (gb10, rtx50, rtx50-win, n1x-win).
 # The hyphen is where the host OS goes (see devices/gb10.conf). It cannot lead,
