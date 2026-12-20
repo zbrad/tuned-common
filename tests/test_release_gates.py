@@ -203,6 +203,19 @@ def test_gates_missing_inputs_say_unset(release: _Release) -> None:
     )
 
 
+def test_gates_name_the_stage_scripts_a_repo_passes(release: _Release) -> None:
+    """A renamed repo passes its script names and its post-package pass phrase."""
+    stage = {
+        "test_script": "pre_package_test.sh",
+        "smoke_script": "post_package_test.sh",
+    }
+    failures = _failures(release, test_log="", smoke_log="", **stage)
+    assert failures[0].endswith("-- run tuned/pre_package_test.sh")
+    assert failures[-1].endswith("-- run tuned/post_package_test.sh")
+    phrase = "=== Post-package test summary: passed ==="
+    assert _failures(release, smoke_pass=phrase)[-1].endswith("does not show a pass")
+
+
 def test_parse_unknown_key_is_refused() -> None:
     """An unknown key is a KeyError (rc 2 in bash); a bare word is its own key."""
     assert ReleaseGates.parse(["tag=v1", "notes=a=b"])["notes"] == "a=b"

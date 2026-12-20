@@ -1050,7 +1050,9 @@ gpu_tuned_publish_release() {
 
 # gpu_tuned_release_gates key=value ... -- the gates every native release.sh repeated. Run it from the repo root.
 # Keys: tag variant cuda info (package-info.txt) built (the build-tree library the tests linked; optional)
-# test_log test_pass (ERE that must match the test log) tarball smoke_log notes packaged (the packaged commit).
+# test_log test_pass (ERE that must match the test log) tarball smoke_log notes packaged (the packaged commit);
+# optional, for repos whose stage scripts are named by stage (2026-12-20): test_script (default full_test.sh),
+# smoke_script (default smoke_test.sh) and smoke_pass (the literal pass phrase, default "Smoke test summary: passed").
 # Prints "  ok:" / "  FAIL:" lines; rc 1 if any failed. A repo adds its own gates around the call with the same format.
 # Python since 2026-12-12: tuned_common.shell_commands (release-gates, on ReleaseGates); the text above is its specification.
 gpu_tuned_release_gates() {

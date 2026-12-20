@@ -149,6 +149,14 @@ class _Fixture:
         return next((s, e) for i, s, e in run.run() if i == rid)
 
 
+def _rename_stages(d: Path) -> None:
+    """The two test stages under their stage names (user, 2026-12-20)."""
+    F.rm(d, "tuned/full_test.sh")
+    F.put(d, "tuned/pre_package_test.sh", "# pre-package test\n")
+    F.rm(d, "tuned/smoke_test.sh")
+    F.put(d, "tuned/post_package_test.sh", "gpu_tuned_verify_resolves_in a b c\n")
+
+
 @pytest_fixture(scope="module")
 def fixture(tmp_path_factory: TempPathFactory) -> _Fixture:
     """Built once: the cases copy the good repo."""
@@ -283,6 +291,36 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
         "B1",
         "FAIL",
         lambda d: F.rm(d, "tuned/smoke_test.sh"),
+        None,
+    ),
+    (
+        "B1 stage names pass (pre_package_test.sh, post_package_test.sh)",
+        "B1",
+        "PASS",
+        lambda d: _rename_stages(d),
+        None,
+    ),
+    (
+        "B1 neither test-stage name fails",
+        "B1",
+        "FAIL",
+        lambda d: F.rm(d, "tuned/full_test.sh"),
+        None,
+    ),
+    (
+        "B3 release.sh running the post-package test fails",
+        "B3",
+        "FAIL",
+        lambda d: F.add(
+            d, "tuned/release.sh", "bash tuned/post_package_test.sh gb10\n"
+        ),
+        None,
+    ),
+    (
+        "G5 post_package_test.sh proving resolution passes",
+        "G5",
+        "PASS",
+        lambda d: _rename_stages(d),
         None,
     ),
     (

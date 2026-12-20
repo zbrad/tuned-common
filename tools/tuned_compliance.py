@@ -62,7 +62,7 @@ A4_RE = (
 A7_RE = r"^\s*(function\s+)?gpu_tuned_[A-Za-z0-9_]+\s*(\(\))?\s*\{"
 B3_PKG_RE = r"gh release|git tag|git push|gpu_tuned_publish_release|[\"']release[\"'], *[\"']create|ReleasePublish"
 B3_REL_RE = (
-    r"^\s*((bash|source|exec)\s+)?\S*(package|build|full_test)\.sh(\s|$)"
+    r"^\s*((bash|source|exec)\s+)?\S*(package|build|full_test|pre_package_test|post_package_test)\.sh(\s|$)"
     r"|^\s*(cmake\s+--build|ctest)(\s|$)"
 )
 B4_RE = (
@@ -444,14 +444,33 @@ class TunedCompliance:
         )
 
     def chk_B1(self) -> tuple[str, str]:
-        """The six entry points exist."""
-        names = ["build", "full_test", "package", "smoke_test", "release", "publish"]
-        miss = [f"{n}.sh" for n in names if not (self.t / f"{n}.sh").is_file()]
+        """The six entry points exist. The two test stages go by their stage names
+        (pre_package_test, post_package_test; user, 2026-12-20) or, until a repo is
+        renamed, by the old ones (full_test, smoke_test)."""
+        stages = [
+            ("build",),
+            ("pre_package_test", "full_test"),
+            ("package",),
+            ("post_package_test", "smoke_test"),
+            ("release",),
+            ("publish",),
+        ]
+        miss = [
+            " or ".join(f"{n}.sh" for n in names)
+            for names in stages
+            if not any((self.t / f"{n}.sh").is_file() for n in names)
+        ]
         if miss:
-            return "FAIL", "missing: " + " ".join(miss)
+            return "FAIL", "missing: " + "; ".join(miss)
+        old = [n for n in ("full_test", "smoke_test") if (self.t / f"{n}.sh").is_file()]
+        note = (
+            f"; old stage names to rename: {' '.join(f'{n}.sh' for n in old)}"
+            if old
+            else ""
+        )
         return (
             "PASS",
-            "the six entry points exist (no-default-toolkit behaviour is B4/A3)",
+            f"the six entry points exist (no-default-toolkit behaviour is B4/A3){note}",
         )
 
     def chk_B2(self) -> tuple[str, str]:
@@ -626,12 +645,18 @@ class TunedCompliance:
         return "PASS", "no commit count in the repo's scripts"
 
     def chk_G5(self) -> tuple[str, str]:
-        """smoke_test.sh proves the package's libraries are what run."""
-        smoke = self.t / "smoke_test.sh"
-        if not smoke.is_file():
-            return "UNKNOWN", "no smoke_test.sh (see B1)"
+        """The post-package test (post_package_test.sh, or smoke_test.sh before the
+        rename) proves the package's libraries are what run."""
+        found = [
+            self.t / n
+            for n in ("post_package_test.sh", "smoke_test.sh")
+            if (self.t / n).is_file()
+        ]
+        if not found:
+            return "UNKNOWN", "no post_package_test.sh or smoke_test.sh (see B1)"
+        smoke = found[0]
         if self.nc_grep("gpu_tuned_verify_resolves_in", smoke):
-            return "PASS", "smoke_test.sh calls gpu_tuned_verify_resolves_in"
+            return "PASS", f"{smoke.name} calls gpu_tuned_verify_resolves_in"
         return (
             "UNKNOWN",
             "no gpu_tuned_verify_resolves_in call (a Python repo may prove it by mapped libraries; a person reads it)",
