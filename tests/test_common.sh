@@ -686,6 +686,8 @@ check "date_label: an NCCL upstream tag v2.32.6-1 is not a label" 0 "-" "^\\[\\]
   "${pre}; X=\"\$(gpu_tuned_date_label 'v2.32.6-1')\"; echo \"[\${X}]\""
 check "native_tag_version: reads the version, 0 for the older form, nothing otherwise" 0 "-" "^1\.0\.0,0,$" \
   "${pre}; echo \"\$(gpu_tuned_native_tag_version v1.0.0-20261114.0-gb10-cu134),\$(gpu_tuned_native_tag_version v0.20261113.1-gb10-cu135),\$(gpu_tuned_native_tag_version v10931-gb10-cu133)\""
+check "native_tag_version: reads the version of a UTC stamp tag" 0 "-" "^1\.2\.0$" \
+  "${pre}; gpu_tuned_native_tag_version v1.2.0-202612241358-gb10-cu135"
 check "release_tag: a versioned native tag passes the gate" 0 "-" "-" "${pre}; gpu_tuned_check_release_tag v1.0.0-20261114.0-rtx40-cu134"
 check "allocation: both native forms on one date are taken" 0 "-" "^2$" \
   "${pre}; printf 'v0.20261114.0-gb10-cu134\nv1.0.0-20261114.1-rtx40-cu134\n' | while read t; do gpu_tuned_date_label \"\$t\"; done | gpu_tuned_next_seq 20261114"
