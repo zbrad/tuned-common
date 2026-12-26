@@ -29,7 +29,7 @@ misuse.
 """
 
 from datetime import datetime, timezone
-from logging import INFO, basicConfig, getLogger
+from logging import ERROR, INFO, basicConfig, getLogger
 from os import killpg
 from pathlib import Path
 from signal import SIGINT, SIGKILL, SIGTERM, signal
@@ -125,14 +125,16 @@ class MemGuard:
     def stop(self, rc: int = 128 + SIGTERM, why: str = "asked to stop") -> None:
         """SIGTERM the process group, then SIGKILL it after the grace period.
 
-        <rc> is what wait() then returns; the first stop's reason wins.
+        <rc> is what wait() then returns; the first stop's reason wins. The guard's own
+        stops (FLOOR_RC, TIMEOUT_RC) are logged as errors, a caller's as info.
         """
         proc = self._started()
         with self._stop_lock:
             if self.stopped_rc is not None:
                 return
             self.stopped_rc = rc
-            self._note(f"mem_guard: {why}; stopping process group {proc.pid}")
+            level = ERROR if rc in (FLOOR_RC, TIMEOUT_RC) else INFO
+            self._note(f"mem_guard: {why}; stopping process group {proc.pid}", level)
         self._signal_group(SIGTERM)
         try:
             proc.wait(timeout=self.options.grace_s)
@@ -158,7 +160,7 @@ class MemGuard:
             if self.min_avail_kib is None or avail < self.min_avail_kib:
                 self.min_avail_kib = avail
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            self._note(f"{stamp} avail_gib={avail / GIB_KIB:.1f}", log=False)
+            self._note(f"{stamp} avail_gib={avail / GIB_KIB:.1f}", None)
             if avail < opts.floor_kib:
                 floor = opts.floor_kib / GIB_KIB
                 why = f"MemAvailable {avail / GIB_KIB:.1f} GiB < {floor:.1f} GiB floor"
@@ -172,10 +174,10 @@ class MemGuard:
                 wait_s = max(0.0, min(wait_s, deadline - monotonic()))
             self._done.wait(wait_s)
 
-    def _note(self, message: str, log: bool = True) -> None:
-        """A line in the memory log, if one is open; also logged when <log>."""
-        if log:
-            logger.error(message)
+    def _note(self, message: str, level: Optional[int]) -> None:
+        """A line in the memory log, if one is open; also logged at <level> unless None."""
+        if level is not None:
+            logger.log(level, message)
         if self._mem is not None and not self._mem.closed:
             self._mem.write(message + "\n")
             self._mem.flush()

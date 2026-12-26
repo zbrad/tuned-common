@@ -1,5 +1,6 @@
 """Tests for tuned_common.mem_guard.MemGuard and MemGuardOptions, on a fake meminfo."""
 
+from logging import ERROR, INFO
 from os import kill, replace
 from pathlib import Path
 from signal import SIGTERM
@@ -7,7 +8,7 @@ from subprocess import PIPE, Popen
 from sys import executable
 from time import monotonic, sleep
 
-from pytest import raises
+from pytest import LogCaptureFixture, raises
 
 from tuned_common.mem_guard import FLOOR_RC, TIMEOUT_RC, MemGuard
 from tuned_common.mem_guard_options import GIB_KIB, MemGuardOptions
@@ -138,3 +139,20 @@ def test_from_namespace_reads_variant_or_floor() -> None:
     assert MemGuardOptions.from_namespace(ns) == MemGuardOptions(
         int(2.5 * GIB_KIB), timeout_s=9.0
     )
+
+
+def test_stop_logs_guard_stops_as_errors_caller_stops_as_info(
+    tmp_path: Path, caplog: LogCaptureFixture
+) -> None:
+    """A floor stop is an error in the log; a stop the caller asks for is info."""
+    mi = _meminfo(tmp_path / "mi", 100)
+    caplog.set_level(INFO, logger="tuned_common.mem_guard")
+    guard = MemGuard(MemGuardOptions(FLOOR, interval_s=0.05, grace_s=1), mi)
+    guard.start(["sleep", "60"])
+    guard.stop(why="done")
+    assert guard.wait() == 128 + SIGTERM
+    assert [r.levelno for r in caplog.records] == [INFO]
+    caplog.clear()
+    _meminfo(mi, 1)
+    assert MemGuard(MemGuardOptions(FLOOR, interval_s=0.05, grace_s=1), mi).run(["sleep", "60"]) == FLOOR_RC
+    assert [r.levelno for r in caplog.records] == [ERROR]
