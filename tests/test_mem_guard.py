@@ -27,10 +27,25 @@ def _meminfo(path: Path, avail_gib: float) -> Path:
 
 
 def _alive(pid: int) -> bool:
+    """True while <pid> runs; a zombie (killed, not yet reaped) is not alive."""
     try:
         kill(pid, 0)
     except ProcessLookupError:
         return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _gone(pid: int) -> bool:
+    """True once <pid> is dead, waiting up to 2 s for the SIGKILL to land."""
+    deadline = monotonic() + 2
+    while _alive(pid):
+        if monotonic() > deadline:
+            return False
+        sleep(0.02)
     return True
 
 
@@ -63,7 +78,7 @@ def test_run_below_floor_stops_the_whole_group(tmp_path: Path) -> None:
     started = monotonic()
     assert guard.wait() == FLOOR_RC
     assert monotonic() - started < 5
-    assert not _alive(child)
+    assert _gone(child)
     assert "MemAvailable 15.5 GiB < 16.0 GiB floor" in mem_log.read_text()
 
 

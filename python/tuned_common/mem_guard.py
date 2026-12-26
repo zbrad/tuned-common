@@ -151,11 +151,12 @@ class MemGuard:
         raise ValueError(f"no MemAvailable line in {self.meminfo}")
 
     def _watch(self) -> None:
-        """Sample until the command exits or the guard stops it."""
+        """Sample until the command exits or the guard stops it; at least once, so a
+        command that ends at once still has min_avail_kib."""
         proc = self._started()
         opts = self.options
         deadline = None if opts.timeout_s is None else monotonic() + opts.timeout_s
-        while proc.poll() is None and not self._done.is_set():
+        while True:
             avail = self.avail_kib()
             if self.min_avail_kib is None or avail < self.min_avail_kib:
                 self.min_avail_kib = avail
@@ -172,7 +173,8 @@ class MemGuard:
             wait_s = opts.interval_s
             if deadline is not None:
                 wait_s = max(0.0, min(wait_s, deadline - monotonic()))
-            self._done.wait(wait_s)
+            if self._done.wait(wait_s) or proc.poll() is not None:
+                return
 
     def _note(self, message: str, level: Optional[int]) -> None:
         """A line in the memory log, if one is open; also logged at <level> unless None."""
