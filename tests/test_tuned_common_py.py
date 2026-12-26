@@ -58,7 +58,7 @@ def test_device_spec_unknown_variant_fails() -> None:
 
 def test_host_platform_refuses_other_os() -> None:
     other = "linux" if HostPlatform.os_name() == "windows" else "windows"
-    d = DeviceSpec("x", HostPlatform.machine(), other, "120a", "x")
+    d = DeviceSpec("x", HostPlatform.machine(), other, "120a", "x", 8)
     with raises(ValueError):
         HostPlatform.assert_matches(d)
 
