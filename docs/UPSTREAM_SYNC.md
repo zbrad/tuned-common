@@ -62,9 +62,21 @@ lacks.
 v2.6.2, is years behind); each vllm release instead names one upstream-main commit in
 `cmake/external_projects/vllm_flash_attn.cmake` (`GIT_TAG`). That commit is this repo's
 release point: its `tuned-builds` merges it with `merge --pin <sha>`, only when a vllm
-release tag (not an rc alone, not vllm main) pins it, and the release notes name the vllm
-release. First use: cb32b88131 (vllm v0.36.0), merged onto the previous pin b273a02621 as
+release tag pins it (an rc tag's pin only for a pre-release build, as vllm's own rc
+exception below; never a pin from vllm main), and the release notes name the vllm release. First use: cb32b88131 (vllm v0.36.0), merged onto the previous pin b273a02621 as
 zbrad/flash-attention-vllm 237808ab (9 upstream commits, carry gate ok).
+
+**Exception: upstream-main commits ahead of the next tag, named one by one** (user). A
+named upstream-main commit may be taken onto a tuned branch ahead of the release that will
+contain it, only with the user's approval for that commit; its release notes list each one,
+say it was taken before the upstream release, and say what was left out. When the release
+lands, its merge absorbs them (check for duplicates then). So far:
+- zbrad/flashinfer `tuned-builds` (2026-12-19): `be15e7640` (#10845), `ed8f87d57` (#10908)
+  and their prerequisites `b37daecc1` (#9395), `68f409e0e` (#9422), `9f55d1979` (#10648).
+- zbrad/vllm `tuned-builds-0.36.0` (2026-12-24): merges the **pre-release tag v0.36.0rc2**
+  (an rc tag is allowed for a build published as a pre-release, named 0.36.0rc2+<label>),
+  plus Mistral 5 NemoChonk #75326, #75716, #75682, #75718 cherry-picked from main. vllm
+  v0.36.0 (2026-12-24) adds only two CI commits to rc2 and none of the four.
 
 ## Per-repo policy, from `plan --fetch` on 2026-10-11
 
