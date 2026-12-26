@@ -57,6 +57,15 @@ A tuned branch that already merged main past a release (vllm's `tuned-builds` me
 `tuned/upstream_version.py` there checks that HEAD holds no upstream-main commit the tag
 lacks.
 
+**Exception: flash-attention-vllm follows the commit a vllm release pins** (user,
+2026-12-26). vllm-project/flash-attention publishes no usable release tags (the newest,
+v2.6.2, is years behind); each vllm release instead names one upstream-main commit in
+`cmake/external_projects/vllm_flash_attn.cmake` (`GIT_TAG`). That commit is this repo's
+release point: its `tuned-builds` merges it with `merge --pin <sha>`, only when a vllm
+release tag (not an rc alone, not vllm main) pins it, and the release notes name the vllm
+release. First use: cb32b88131 (vllm v0.36.0), merged onto the previous pin b273a02621 as
+zbrad/flash-attention-vllm 237808ab (9 upstream commits, carry gate ok).
+
 ## Per-repo policy, from `plan --fetch` on 2026-10-11
 
 | Repo | Strategy | Newest stable tag | Result today |
@@ -69,12 +78,12 @@ lacks.
 | cuvs | pin (main alpha) | v26.10.00 | tag lacks 15 main commits; move together with raft and faiss |
 | raft | pin (main alpha) | v26.10.00 | tag lacks 9 main commits; move together with cuvs and faiss |
 | flash-attention | pin | v2.8.3.post1 | tag lacks 577 main commits; also counter-label |
-| flash-attention-vllm | undecided | v2.6.2 | tag lacks only 20 (patch-aware; 1001 by sha: upstream rewrote main); also dirty tree + counter |
+| flash-attention-vllm | vllm's pin (2026-12-26, above) | v2.6.2 | tag lacks only 20 (patch-aware; 1001 by sha: upstream rewrote main); also dirty tree + counter |
 | pytorch | pin | v2.14.1 | tag lacks 1920 main commits; also dirty tree + counter |
 
 Decisions this table does **not** settle (they are yours): pytorch's pin commit (needs a look
 at which main-only commits GB10 depends on); whether cuvs/raft/faiss move together to the
-26.12 line or stay on a pin; flash-attention-vllm's tag-versus-pin.
+26.12 line or stay on a pin. (flash-attention-vllm's tag-versus-pin was settled 2026-12-26: vllm's pin.)
 
 ### The counter-label rule (removed 2026-12-12)
 
