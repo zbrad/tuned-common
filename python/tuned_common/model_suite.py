@@ -9,11 +9,15 @@ are recorded, not gated. Cases run one at a time, smallest tier first.
     python3 -I tuned/common-py/tuned_common/model_suite.py \\
         --backend vllm|llama --server PATH --variant gb10 \\
         --cases tuned/model_suite --tier small|medium|large \\
-        --results FILE --log-dir DIR [--case NAME ...] [--data-dir DIR]
+        --results FILE --log-dir DIR [--case NAME ...] [--data-dir DIR] \\
+        [--model-path DIR ...] [--cwd DIR]
 
 --tier runs that tier and the smaller ones; --case (repeatable) narrows to named cases.
---server is the venv's python for vllm, the llama-server binary for llama. Each
-server's output goes to <log-dir>/<case>.log. The results file ends with a
+--server is the venv's python for vllm, the llama-server binary for llama. A llama
+case's GGUF is found by GgufLocator in its hf_repo's hub cache, then the --model-path
+directories (repeatable, in order); one not found fails its case. The server runs
+in --cwd (default /). Each server's output goes to <log-dir>/<case>.log. The results
+file ends with a
 "=== Model suite summary: ... ===" line, as the other test logs do.
 
 Exit code: 0 when every case passed, 1 when one failed, 64 on misuse.
@@ -32,6 +36,7 @@ from typing import IO, Optional
 if not __package__:  # run as a script: make the tuned_common package importable
     sys_path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tuned_common.gguf_locator import GgufLocator  # noqa: E402
 from tuned_common.mem_guard import FLOOR_RC, TIMEOUT_RC  # noqa: E402
 from tuned_common.mem_guard_options import GIB_KIB, MemGuardOptions  # noqa: E402
 from tuned_common.model_server import BACKENDS, SERVED_NAME, ModelServer  # noqa: E402
@@ -55,6 +60,8 @@ class ModelSuite:
         cases: list[ModelSuiteCase],
         results: Path,
         log_dir: Path,
+        locator: Optional[GgufLocator] = None,
+        cwd: Path = Path("/"),
         meminfo: Path = Path("/proc/meminfo"),
     ) -> None:
         if backend not in BACKENDS:
@@ -67,6 +74,8 @@ class ModelSuite:
         self.cases = cases
         self.results = results
         self.log_dir = log_dir
+        self.locator = locator if locator is not None else GgufLocator([])
+        self.cwd = cwd
         self.meminfo = meminfo
         self._out: Optional[IO[str]] = None
 
@@ -101,8 +110,24 @@ class ModelSuite:
             self.floor_kib, timeout_s=case.timeout_s, grace_s=GRACE_S
         )
         log = self.log_dir / f"{case.name}.log"
+        gguf: Optional[Path] = None
+        if self.backend == "llama":
+            gguf, tried = self.locator.find(case.model, case.hf_repo)
+            if gguf is None:
+                self._line(f"  FAIL: {case.model} not found; tried {', '.join(tried)}")
+                return False
+            self._line(f"  model file: {gguf}")
         start = monotonic()
-        srv = ModelServer(self.backend, self.server, case, options, log, self.meminfo)
+        srv = ModelServer(
+            self.backend,
+            self.server,
+            case,
+            options,
+            log,
+            gguf,
+            self.cwd,
+            self.meminfo,
+        )
         self._line(f"  command: {' '.join(srv.command)}")
         if not srv.wait_ready(case.timeout_s):
             rc = srv.stop("the server is not ready")
@@ -183,6 +208,8 @@ class ModelSuite:
         p.add_argument("--log-dir", required=True, type=Path)
         p.add_argument("--case", action="append", default=[], dest="names")
         p.add_argument("--data-dir", type=Path)
+        p.add_argument("--model-path", action="append", default=[], type=Path)
+        p.add_argument("--cwd", type=Path, default=Path("/"))
         return p
 
     @staticmethod
@@ -208,7 +235,14 @@ class ModelSuite:
                     )
                 cases = [c for c in cases if c.name in opts.names]
             suite = ModelSuite(
-                opts.backend, opts.server, floor, cases, opts.results, opts.log_dir
+                opts.backend,
+                opts.server,
+                floor,
+                cases,
+                opts.results,
+                opts.log_dir,
+                GgufLocator(opts.model_path),
+                opts.cwd,
             )
         except ValueError as e:
             logger.error("model_suite: %s", e)

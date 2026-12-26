@@ -13,6 +13,7 @@ from sys import executable
 
 from pytest import raises
 
+from tuned_common.gguf_locator import GgufLocator
 from tuned_common.mem_guard_options import GIB_KIB, MemGuardOptions
 from tuned_common.model_server import SERVED_NAME, ModelServer
 from tuned_common.model_suite import MISUSE_RC, ModelSuite
@@ -68,7 +69,7 @@ HTTPServer(("127.0.0.1", port), H).serve_forever()
 """
 
 CASE = """tier = "{tier}"
-model = "~/models/stand-in.gguf"
+model = "{model}"
 args = {args}
 timeout_s = {timeout}
 
@@ -108,13 +109,18 @@ def _case(
     chat_expect: str = "56",
     args: str = "[]",
     timeout: int = 60,
+    model: str = "stand-in.gguf",
 ) -> Path:
-    """Write case <name> into <directory>."""
+    """Write case <name> into <directory>; its model is in <directory>/../models."""
     directory.mkdir(exist_ok=True)
+    models = directory.parent / "models"
+    models.mkdir(exist_ok=True)
+    (models / "stand-in.gguf").write_bytes(b"GGUF")
     path = directory / f"{name}.toml"
-    path.write_text(
-        CASE.format(tier=tier, chat_expect=chat_expect, args=args, timeout=timeout)
+    text = CASE.format(
+        tier=tier, chat_expect=chat_expect, args=args, timeout=timeout, model=model
     )
+    path.write_text(text)
     return path
 
 
@@ -129,7 +135,8 @@ def _suite(
         cases,
         tmp_path / "results.log",
         tmp_path / "logs",
-        _meminfo(tmp_path / "meminfo", avail_gib),
+        GgufLocator([tmp_path / "models"], hub=tmp_path / "hub"),
+        meminfo=_meminfo(tmp_path / "meminfo", avail_gib),
     )
 
 
@@ -181,15 +188,43 @@ def test_command_vllm_serves_the_hf_id_from_the_venv_python(tmp_path: Path) -> N
     assert command[-2:] == ["--max-model-len", "512"]
 
 
-def test_command_llama_expands_the_path_or_uses_the_hf_repo(tmp_path: Path) -> None:
-    path_case = ModelSuiteCase.load(_case(tmp_path / "cases", "p"))
-    command = ModelServer.command("llama", Path("/bin/llama-server"), path_case, 9)
-    assert command[1] == "--model" and not command[2].startswith("~")
-    hf = ModelSuiteCase("h", "small", "org/repo", path_case.prompts, hf_file="x.gguf")
-    command = ModelServer.command("llama", Path("/bin/llama-server"), hf, 9)
-    assert command[1:5] == ["--hf-repo", "org/repo", "--hf-file", "x.gguf"]
-    with raises(ValueError, match="hf_file is for the llama backend"):
-        ModelServer.command("vllm", Path("/venv/bin/python"), hf, 9)
+def test_command_llama_serves_the_found_file_and_vllm_refuses_one(
+    tmp_path: Path,
+) -> None:
+    case = ModelSuiteCase.load(_case(tmp_path / "cases", "p"))
+    gguf = tmp_path / "models" / "stand-in.gguf"
+    command = ModelServer.command("llama", Path("/bin/llama-server"), case, 9, gguf)
+    assert command[1:5] == ["--model", str(gguf), "--alias", SERVED_NAME]
+    with raises(ValueError, match="no GGUF file"):
+        ModelServer.command("llama", Path("/bin/llama-server"), case, 9)
+    with raises(ValueError, match="hf_repo and a GGUF are for llama"):
+        ModelServer.command("vllm", Path("/venv/bin/python"), case, 9, gguf)
+
+
+def test_locator_prefers_the_hub_cache_then_dirs_in_order(tmp_path: Path) -> None:
+    hub = tmp_path / "hub"
+    snap = hub / "models--org--repo" / "snapshots" / "abc" / "UD"
+    snap.mkdir(parents=True)
+    (snap / "m.gguf").write_bytes(b"GGUF")
+    first, second = tmp_path / "a", tmp_path / "b"
+    for d in (first, second):
+        d.mkdir()
+        (d / "m.gguf").write_bytes(b"GGUF")
+    locator = GgufLocator([first, second], hub=hub)
+    assert locator.find("m.gguf", "org/repo")[0] == snap / "m.gguf"
+    assert locator.find("m.gguf")[0] == first / "m.gguf"
+    found, tried = locator.find("gone.gguf", "org/other")
+    assert found is None and len(tried) == 3
+    assert locator.find(str(second / "m.gguf"))[0] == second / "m.gguf"
+    with raises(ValueError, match="give a file name or an absolute path"):
+        locator.find("sub/m.gguf")
+
+
+def test_suite_fails_a_case_whose_model_is_not_found(tmp_path: Path) -> None:
+    case = ModelSuiteCase.load(_case(tmp_path / "cases", "lost", model="gone.gguf"))
+    assert _suite(tmp_path, [case]).run() == 1
+    text = (tmp_path / "results.log").read_text()
+    assert "FAIL: gone.gguf not found; tried" in text
 
 
 def test_load_dir_orders_by_tier_and_within_selects(tmp_path: Path) -> None:

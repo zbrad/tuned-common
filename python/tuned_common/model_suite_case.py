@@ -5,8 +5,10 @@ the backend is the repo's (vllm or llama), given to the runner, not the file:
 
     tier = "small"                  # small | medium | large (required)
     model = "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"
-    # vllm: model is a Hugging Face id. llama: a GGUF path (~ expanded), or with
-    # hf_file a Hugging Face repo (--hf-repo model --hf-file hf_file).
+    # vllm: model is a Hugging Face id. llama: a GGUF file name (or an absolute
+    # path), found by GgufLocator: in the hub cache of hf_repo if given, then the
+    # runner's --model-path directories. Nothing is downloaded.
+    hf_repo = "unsloth/NVIDIA-Nemotron-3-Nano-4B-GGUF"   # llama only, optional
     args = ["--max-model-len", "2048"]   # appended to the backend's serve command
     timeout_s = 3600                # the whole case, load included (default 3600)
 
@@ -29,7 +31,7 @@ from typing import Any, Optional
 from tuned_common.model_suite_prompt import ModelSuitePrompt
 
 TIERS = ("small", "medium", "large")
-KEYS = {"tier", "model", "hf_file", "args", "timeout_s", "env", "prompts"}
+KEYS = {"tier", "model", "hf_repo", "args", "timeout_s", "env", "prompts"}
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,7 @@ class ModelSuiteCase:
     model: str
     prompts: tuple[ModelSuitePrompt, ...]
     args: tuple[str, ...] = ()
-    hf_file: Optional[str] = None
+    hf_repo: Optional[str] = None
     timeout_s: float = 3600.0
     env: dict[str, str] = field(default_factory=dict)
 
@@ -76,7 +78,7 @@ class ModelSuiteCase:
                 model=data.get("model", ""),
                 prompts=prompts,
                 args=tuple(str(a) for a in data.get("args", [])),
-                hf_file=data.get("hf_file"),
+                hf_repo=data.get("hf_repo"),
                 timeout_s=float(data.get("timeout_s", 3600)),
                 env={k: str(v) for k, v in data.get("env", {}).items()},
             )

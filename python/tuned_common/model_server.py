@@ -3,7 +3,12 @@
 The two backends differ only in the command that starts them; both answer /health
 (200 once the model is loaded; llama-server answers 503 while loading) and the
 OpenAI-compatible /v1/completions and /v1/chat/completions. The model is served as
-SERVED_NAME, on 127.0.0.1 and a free port.
+SERVED_NAME, on 127.0.0.1 and a free port. llama serves the GGUF file the caller
+found (GgufLocator); vllm serves the case's Hugging Face id.
+
+The server runs in <cwd>: "/" by default, so a relative path in a case's args is
+an error rather than something found by chance; llama.cpp passes its checkout, so
+its cases can name models/templates/<file>.
 
 <server> is what runs the backend: for vllm the venv's python (run as
 `python -I -m vllm.entrypoints.cli.main serve`, so the installed wheel loads and
@@ -12,7 +17,6 @@ not a source tree), for llama the llama-server binary.
 
 from json import dumps, loads
 from os import environ
-from os.path import expanduser
 from pathlib import Path
 from socket import socket
 from time import monotonic, sleep
@@ -38,25 +42,32 @@ class ModelServer:
         case: ModelSuiteCase,
         options: MemGuardOptions,
         log: Path,
+        gguf: Optional[Path] = None,
+        cwd: Path = Path("/"),
         meminfo: Path = Path("/proc/meminfo"),
     ) -> None:
         if backend not in BACKENDS:
             raise ValueError(f"backend {backend!r} is not one of {BACKENDS}")
         self.port = ModelServer.free_port()
-        self.command = ModelServer.command(backend, server, case, self.port)
+        self.command = ModelServer.command(backend, server, case, self.port, gguf)
         self.guard = MemGuard(options, meminfo)
         env = {**environ, **case.env}
-        self.proc = self.guard.start(self.command, log, env, cwd="/")
+        self.proc = self.guard.start(self.command, log, env, cwd=str(cwd))
 
     @staticmethod
     def command(
-        backend: str, server: Path, case: ModelSuiteCase, port: int
+        backend: str,
+        server: Path,
+        case: ModelSuiteCase,
+        port: int,
+        gguf: Optional[Path] = None,
     ) -> list[str]:
-        """The command that serves <case> with <backend> on <port>."""
+        """The command that serves <case> with <backend> on <port>; llama serves
+        <gguf>, the file the case's model was found as."""
         where = ["--host", "127.0.0.1", "--port", str(port)]
         if backend == "vllm":
-            if case.hf_file:
-                raise ValueError(f"{case.name}: hf_file is for the llama backend")
+            if case.hf_repo or gguf is not None:
+                raise ValueError(f"{case.name}: hf_repo and a GGUF are for llama")
             return [
                 str(server),
                 "-I",
@@ -70,10 +81,9 @@ class ModelServer:
                 *case.args,
             ]
         if backend == "llama":
-            if case.hf_file:
-                model = ["--hf-repo", case.model, "--hf-file", case.hf_file]
-            else:
-                model = ["--model", expanduser(case.model)]
+            if gguf is None:
+                raise ValueError(f"{case.name}: no GGUF file for the llama backend")
+            model = ["--model", str(gguf)]
             return [str(server), *model, "--alias", SERVED_NAME, *where, *case.args]
         raise ValueError(f"backend {backend!r} is not one of {BACKENDS}")
 
