@@ -145,6 +145,7 @@ def test_suite_passes_when_every_answer_matches(tmp_path: Path) -> None:
     assert _suite(tmp_path, [case]).run() == 0
     text = (tmp_path / "results.log").read_text()
     assert "=== Model suite summary: passed (1 cases) ===" in text
+    assert "cases: 1 (good)" in text
     assert "ok:   prompt 1 (completion, HTTP 200" in text
     assert "ok:   prompt 2 (chat, HTTP 200" in text
     assert "6 tokens" in text and "tok/s" in text

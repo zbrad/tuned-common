@@ -10,15 +10,16 @@ are recorded, not gated. Cases run one at a time, smallest tier first.
         --backend vllm|llama --server PATH --variant gb10 \\
         --cases tuned/model_suite --tier small|medium|large \\
         --results FILE --log-dir DIR [--case NAME ...] [--data-dir DIR] \\
-        [--model-path DIR ...] [--cwd DIR]
+        [--model-path DIR ...] [--cwd DIR] [--header LINE ...]
 
 --tier runs that tier and the smaller ones; --case (repeatable) narrows to named cases.
 --server is the venv's python for vllm, the llama-server binary for llama. A llama
 case's GGUF is found by GgufLocator in its hf_repo's hub cache, then the --model-path
 directories (repeatable, in order); one not found fails its case. The server runs
-in --cwd (default /). Each server's output goes to <log-dir>/<case>.log. The results
-file ends with a
-"=== Model suite summary: ... ===" line, as the other test logs do.
+in --cwd (default /). --header lines (repeatable) go after the results file's first
+line, for what the caller tested (a tarball, a wheel); a "cases:" line names every
+case run. Each server's output goes to <log-dir>/<case>.log. The results file ends
+with a "=== Model suite summary: ... ===" line, as the other test logs do.
 
 Exit code: 0 when every case passed, 1 when one failed, 64 on misuse.
 """
@@ -63,6 +64,7 @@ class ModelSuite:
         locator: Optional[GgufLocator] = None,
         cwd: Path = Path("/"),
         meminfo: Path = Path("/proc/meminfo"),
+        header: tuple[str, ...] = (),
     ) -> None:
         if backend not in BACKENDS:
             raise ValueError(f"backend {backend!r} is not one of {BACKENDS}")
@@ -77,6 +79,7 @@ class ModelSuite:
         self.locator = locator if locator is not None else GgufLocator([])
         self.cwd = cwd
         self.meminfo = meminfo
+        self.header = header
         self._out: Optional[IO[str]] = None
 
     def run(self) -> int:
@@ -86,6 +89,10 @@ class ModelSuite:
         with open(self.results, "w") as out:
             self._out = out
             self._line(f"models suite: backend {self.backend}, server {self.server}")
+            for line in self.header:
+                self._line(line)
+            names = ", ".join(c.name for c in self.cases)
+            self._line(f"cases: {len(self.cases)} ({names})")
             self._line(f"started: {ModelSuite._now()}")
             for case in self.cases:
                 if not self.run_case(case):
@@ -210,6 +217,7 @@ class ModelSuite:
         p.add_argument("--data-dir", type=Path)
         p.add_argument("--model-path", action="append", default=[], type=Path)
         p.add_argument("--cwd", type=Path, default=Path("/"))
+        p.add_argument("--header", action="append", default=[])
         return p
 
     @staticmethod
@@ -243,6 +251,7 @@ class ModelSuite:
                 opts.log_dir,
                 GgufLocator(opts.model_path),
                 opts.cwd,
+                header=tuple(opts.header),
             )
         except ValueError as e:
             logger.error("model_suite: %s", e)
