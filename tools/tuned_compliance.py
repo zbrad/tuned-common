@@ -776,11 +776,13 @@ class TunedCompliance:
                 "PASS",
                 "release.sh runs gpu_tuned_release_gates (smoke log, package-info, DRAFT and the other common gates)",
             )
-        miss = [
-            k
-            for k in ("SMOKE_RESULTS", "package-info", "DRAFT")
-            if not self.nc_grep(k, release)
-        ]
+        miss = [k for k in ("package-info", "DRAFT") if not self.nc_grep(k, release)]
+        # The post-package log, by the stage name or, until a repo is renamed, the old one.
+        if not any(
+            self.nc_grep(k, release)
+            for k in ("POST_PACKAGE_TEST_RESULTS", "SMOKE_RESULTS")
+        ):
+            miss.insert(0, "POST_PACKAGE_TEST_RESULTS")
         if miss:
             return "FAIL", "release.sh does not mention: " + " ".join(miss)
         return (

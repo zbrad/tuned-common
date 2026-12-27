@@ -519,6 +519,22 @@ CASES: list[tuple[str, str, str, Optional[Mutation], Optional[str]]] = [
     ),
     ("I1 passes", "I1", "PASS", None, None),
     (
+        "I1 post-package log by its stage name passes",
+        "I1",
+        "PASS",
+        lambda d: F.sub(
+            d, "tuned/release.sh", "SMOKE_RESULTS", "POST_PACKAGE_TEST_RESULTS"
+        ),
+        None,
+    ),
+    (
+        "I1 release.sh without the post-package log fails",
+        "I1",
+        "FAIL",
+        lambda d: F.sub(d, "tuned/release.sh", "SMOKE_RESULTS", ""),
+        None,
+    ),
+    (
         "I1 release.sh without DRAFT gate fails",
         "I1",
         "FAIL",
