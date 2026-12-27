@@ -11,7 +11,7 @@ from os import replace
 from pathlib import Path
 from sys import executable
 
-from pytest import raises
+from pytest import MonkeyPatch, raises
 
 from tuned_common.gguf_locator import GgufLocator
 from tuned_common.mem_guard_options import GIB_KIB, MemGuardOptions
@@ -52,6 +52,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = loads(self.rfile.read(int(self.headers["Content-Length"])))
         text = body.get("prompt") or body["messages"][0]["content"]
+        if "reject" in text:
+            self.reply(400, {{"error": {{"message": "rejected by the stand-in"}}}})
+            return
         answer = " no idea"
         if "France" in text:
             answer = " Paris."
@@ -292,6 +295,31 @@ def test_main_misuse_is_64(tmp_path: Path) -> None:
     assert ModelSuite.main([*common, "--tier", "small", "--case", "nope"]) == MISUSE_RC
     bad_variant = [*common, "--tier", "small", "--variant", "nope"]
     assert ModelSuite.main(bad_variant) == MISUSE_RC
+
+
+def test_suite_shows_the_error_of_a_rejected_request(tmp_path: Path) -> None:
+    path = _case(tmp_path / "cases", "rejected")
+    text = path.read_text().replace("What is 7 times 8?", "Please reject this")
+    path.write_text(text)
+    assert _suite(tmp_path, [ModelSuiteCase.load(path)]).run() == 1
+    text = (tmp_path / "results.log").read_text()
+    assert "FAIL: prompt 2 (chat, HTTP 400" in text
+    assert "got 'error: rejected by the stand-in'" in text
+
+
+def test_main_takes_relative_paths(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    server = _server(tmp_path)
+    _case(tmp_path / "cases", "only")
+    monkeypatch.chdir(tmp_path)
+    args = [
+        "--backend", "llama", "--server", server.name, "--variant", "gb10",
+        "--cases", "cases", "--tier", "small", "--results", "r.log",
+        "--log-dir", "logs", "--data-dir", str(ROOT), "--model-path", "models",
+    ]
+    assert ModelSuite.main(args) == 0
+    text = (tmp_path / "r.log").read_text()
+    assert f"server {tmp_path / server.name}" in text
+    assert "=== Model suite summary: passed (1 cases) ===" in text
 
 
 def test_variant_floor_is_the_device_files(tmp_path: Path) -> None:

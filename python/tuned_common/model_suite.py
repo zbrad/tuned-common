@@ -32,7 +32,7 @@ from sys import argv
 from sys import exit as sys_exit
 from sys import path as sys_path
 from time import monotonic
-from typing import IO, Optional
+from typing import IO, Any, Optional
 
 if not __package__:  # run as a script: make the tuned_common package importable
     sys_path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -173,6 +173,8 @@ class ModelSuite:
         usage = reply.get("usage") or {}
         n = int(usage.get("completion_tokens") or 0)
         passed = status == 200 and prompt.passes(text)
+        if status != 200 and not text:
+            text = ModelSuite.error_text(reply)
         shown = " ".join(text.split())[:160]
         word = "ok:  " if passed else "FAIL:"
         self._line(
@@ -180,6 +182,18 @@ class ModelSuite:
             f"expected one of {list(prompt.expect)}, got {shown!r}"
         )
         return passed, n, took
+
+    @staticmethod
+    def error_text(reply: dict[str, Any]) -> str:
+        """The message of an error reply (OpenAI's {"error": {"message": ...}} or a bare
+        "message" or "detail"); empty when it has none."""
+        error = reply.get("error")
+        if isinstance(error, dict) and error.get("message"):
+            return f"error: {error['message']}"
+        for key in ("message", "detail"):
+            if reply.get(key):
+                return f"error: {reply[key]}"
+        return ""
 
     @staticmethod
     def _why(srv: ModelServer, rc: int) -> str:
@@ -229,6 +243,11 @@ class ModelSuite:
         except SystemExit:
             return MISUSE_RC
         try:
+            # Absolute, since each server runs in --cwd; absolute(), not resolve():
+            # a venv's python is a symlink, and resolving it would leave the venv.
+            opts.server = opts.server.absolute()
+            opts.cwd = opts.cwd.absolute()
+            opts.model_path = [d.absolute() for d in opts.model_path]
             if not opts.server.is_file():
                 raise ValueError(f"--server {opts.server} is not a file")
             floor = MemGuardOptions.variant_floor_kib(opts.variant, opts.data_dir)
